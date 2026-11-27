@@ -1105,6 +1105,10 @@ func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 	assert.Equal(t, "passkey", proof.Method)
 	assert.Equal(t, "channel.key.read", proof.Scope, "finish cannot replace the operation approved at begin")
 
+	previousKeyVerify := common.ChannelKeyVerificationEnabled
+	common.ChannelKeyVerificationEnabled = true
+	t.Cleanup(func() { common.ChannelKeyVerificationEnabled = previousKeyVerify })
+
 	router := gin.New()
 	router.POST("/api/channel/:id/key", middleware.RootAuth(), middleware.SecureVerificationRequired(), GetChannelKey)
 	for _, test := range []struct {
@@ -1141,6 +1145,27 @@ func TestSecurityEnrollmentPasskeyProofProtectsChannelKeyRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(encodedLogs), "first-channel-secret")
 	assert.NotContains(t, string(encodedLogs), proof.ProofToken)
+
+	t.Run("optional verification disabled allows root key view without proof", func(t *testing.T) {
+		common.ChannelKeyVerificationEnabled = false
+		defer func() { common.ChannelKeyVerificationEnabled = true }()
+
+		request := httptest.NewRequest("POST", "/api/channel/123/key", nil)
+		request.Header.Set("Authorization", "Bearer "+rotation.AccessToken)
+		result := httptest.NewRecorder()
+		router.ServeHTTP(result, request)
+		assert.Equal(t, http.StatusOK, result.Code)
+		var response securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(result.Body.Bytes(), &response))
+		assert.True(t, response.Success)
+		assert.Contains(t, string(response.Data), "first-channel-secret")
+
+		invalidReq := httptest.NewRequest("POST", "/api/channel/0/key", nil)
+		invalidReq.Header.Set("Authorization", "Bearer "+rotation.AccessToken)
+		invalidResult := httptest.NewRecorder()
+		router.ServeHTTP(invalidResult, invalidReq)
+		assert.Equal(t, http.StatusBadRequest, invalidResult.Code)
+	})
 
 	response = securityEnrollmentRequest("POST", "/api/user/passkey/verify/begin", `{"scope":"passkey.delete"}`, "", identity, PasskeyVerifyBegin)
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))

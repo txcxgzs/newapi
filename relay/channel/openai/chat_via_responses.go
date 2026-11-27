@@ -42,6 +42,9 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 
 	info.ObserveResponseModel(responsesResp.Model)
+	if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+		responsesResp.Model = info.OriginModelName
+	}
 	responseValue, usage, err := convertResponsesResponseForClient(c, info, &responsesResp)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -91,6 +94,9 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		}
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
+			if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+				streamResp.Response.Model = info.OriginModelName
+			}
 		}
 		service.ObserveResponsesOutcome(info, &streamResp)
 		accumulator.ProcessEvent(&streamResp)
@@ -128,9 +134,11 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		finalResponse = &dto.OpenAIResponsesResponse{
 			ID:        helper.GetResponseID(c),
 			CreatedAt: dto.IntValue(time.Now().Unix()),
-			Model:     info.UpstreamModelName,
+			Model:     info.ClientVisibleModel(info.UpstreamModelName),
 			Status:    []byte(`"completed"`),
 		}
+	} else if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+		finalResponse.Model = info.OriginModelName
 	}
 	accumulator.SupplementResponseOutput(finalResponse)
 
@@ -180,7 +188,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	createAt := time.Now().Unix()
 	state, err := relayconvert.NewResponseStreamState(types.RelayFormatOpenAIResponses, info.RelayFormat, relayconvert.ResponseStreamOptions{
 		ID:      responseId,
-		Model:   info.UpstreamModelName,
+		Model:   info.ClientVisibleModel(info.UpstreamModelName),
 		Created: createAt,
 	})
 	if err != nil {
@@ -228,6 +236,12 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			if len(value.Choices) == 0 && value.Usage == nil {
 				return true
 			}
+			if shouldSanitizeUpstreamPrivacy(info) {
+				if info.OriginModelName != "" {
+					value.Model = info.OriginModelName
+				}
+				value.SystemFingerprint = nil
+			}
 			if err := helper.ObjectData(c, &value); err != nil {
 				return writeFailed(err)
 			}
@@ -236,11 +250,18 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			if value == nil || (len(value.Choices) == 0 && value.Usage == nil) {
 				return true
 			}
+			if shouldSanitizeUpstreamPrivacy(info) {
+				if info.OriginModelName != "" {
+					value.Model = info.OriginModelName
+				}
+				value.SystemFingerprint = nil
+			}
 			if err := helper.ObjectData(c, value); err != nil {
 				return writeFailed(err)
 			}
 			return true
 		case dto.ClaudeResponse:
+			relaycommon.SanitizeClaudeResponse(info, &value)
 			if err := helper.ClaudeData(c, value); err != nil {
 				return writeFailed(err)
 			}
@@ -249,6 +270,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			if value == nil {
 				return true
 			}
+			relaycommon.SanitizeClaudeResponse(info, value)
 			if err := helper.ClaudeData(c, *value); err != nil {
 				return writeFailed(err)
 			}
@@ -278,6 +300,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
+			if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+				streamResp.Response.Model = info.OriginModelName
+			}
 		}
 		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
 			upstreamFailed = true
@@ -339,11 +364,14 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			}
 		}
 		logger.LogError(c, common.LogText("responses stream failed after output was delivered, billing the delivered output: %s", streamErr.Error()))
-		streamErr.SetMessage(common.MessageWithRequestId(streamErr.Error(), c.GetString(common.RequestIdKey)))
+		clientErr := relaycommon.SanitizeClientRelayErrorForContext(c, streamErr)
+		if !shouldSanitizeUpstreamPrivacy(info) {
+			clientErr.SetMessage(common.MessageWithRequestId(clientErr.Error(), c.GetString(common.RequestIdKey)))
+		}
 		if info.RelayFormat == types.RelayFormatClaude {
-			c.JSON(streamErr.StatusCode, gin.H{"type": "error", "error": streamErr.ToClaudeError(common.UpstreamAddresses(c)...)})
+			c.JSON(clientErr.StatusCode, gin.H{"type": "error", "error": clientErr.ToClaudeError(common.UpstreamAddresses(c)...)})
 		} else {
-			c.JSON(streamErr.StatusCode, gin.H{"error": streamErr.ToOpenAIError(common.UpstreamAddresses(c)...)})
+			c.JSON(clientErr.StatusCode, gin.H{"error": clientErr.ToOpenAIError(common.UpstreamAddresses(c)...)})
 		}
 		return usage, nil
 	}

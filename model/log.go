@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
@@ -339,20 +340,40 @@ func RecordTopupLog(userId int, content *common.Message, callerIp string, paymen
 	}
 }
 
+// ShouldRecordLogIP returns true when either admin globally forces IP
+// recording for all users or the user opted in via personal privacy settings.
+func ShouldRecordLogIP(userId int) bool {
+	if operation_setting.GetLogSetting().ForceRecordIpLog {
+		return true
+	}
+	if settingMap, err := GetUserSetting(userId, false); err == nil {
+		if settingMap.RecordIpLog {
+			return true
+		}
+	}
+	return false
+}
+
 func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string, tokenName string, content string, tokenId int, useTimeSeconds int,
 	isStream bool, group string, other *LogOther) {
 	logger.LogInfo(c, common.LogText("record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s", userId, channelId, modelName, tokenName, common.LocalLogPreview(content)))
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
-	otherStr := other.JSONString()
-	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
+	needRecordIp := ShouldRecordLogIP(userId)
+	var ipMeta common.ClientIPMeta
+	if needRecordIp {
+		ipMeta = common.ExtractClientIPMeta(c)
+		if ipMeta.CFIPCountry != "" {
+			if other == nil {
+				other = NewLogOther()
+			}
+			other.MergeAdmin(map[string]any{
+				"cf_country": ipMeta.CFIPCountry,
+			})
 		}
 	}
+	otherStr := other.JSONString()
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
@@ -369,13 +390,8 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 		UseTime:          useTimeSeconds,
 		IsStream:         isStream,
 		Group:            group,
-		Ip: func() string {
-			if needRecordIp {
-				return c.ClientIP()
-			}
-			return ""
-		}(),
-		RequestId:         requestId,
+		Ip:               ipMeta.IP,
+		RequestId:        requestId,
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
@@ -417,14 +433,20 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	createdAt := common.GetTimestamp()
 	other := params.Other
 	content := other.setContent(params.Content)
-	otherStr := other.JSONString()
-	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
+	needRecordIp := ShouldRecordLogIP(userId)
+	var ipMeta common.ClientIPMeta
+	if needRecordIp {
+		ipMeta = common.ExtractClientIPMeta(c)
+		if ipMeta.CFIPCountry != "" {
+			if other == nil {
+				other = NewLogOther()
+			}
+			other.MergeAdmin(map[string]any{
+				"cf_country": ipMeta.CFIPCountry,
+			})
 		}
 	}
+	otherStr := other.JSONString()
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
@@ -441,13 +463,8 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UseTime:          params.UseTimeSeconds,
 		IsStream:         params.IsStream,
 		Group:            params.Group,
-		Ip: func() string {
-			if needRecordIp {
-				return c.ClientIP()
-			}
-			return ""
-		}(),
-		RequestId:         requestId,
+		Ip:               ipMeta.IP,
+		RequestId:        requestId,
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}

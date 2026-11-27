@@ -140,6 +140,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/waffo-pancake/amount", controller.RequestWaffoPancakeAmount)
 				selfRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.RequestWaffoPancakePay)
 				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
+				selfRoute.POST("/device_fingerprint", controller.ReportUserDeviceFingerprint)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
 				// 2FA routes
@@ -165,6 +166,9 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/topup", middleware.RequirePermission(authz.BillingRead), controller.GetAllTopUps)
 				adminRoute.POST("/topup/complete", middleware.RequirePermission(authz.BillingWrite), controller.AdminCompleteTopUp)
 				adminRoute.GET("/search", middleware.RequirePermission(authz.UserRead), controller.SearchUsers)
+				adminRoute.GET("/invite/lookup", middleware.RequirePermission(authz.UserRead), controller.LookupAffiliateCode)
+				adminRoute.GET("/invite/records", middleware.RequirePermission(authz.UserRead), controller.GetInviteRiskRecords)
+				adminRoute.GET("/:id/devices", middleware.RequirePermission(authz.UserRead), controller.GetUserDeviceHistory)
 				adminRoute.GET("/:id/oauth/bindings", middleware.RequirePermission(authz.UserRead), controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", middleware.RequirePermission(authz.UserWrite), controller.UnbindCustomOAuthByAdmin)
 				adminRoute.DELETE("/:id/bindings/:binding_type", middleware.RequirePermission(authz.UserWrite), controller.AdminClearUserBinding)
@@ -234,6 +238,9 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.GET("/channel_affinity_cache", controller.GetChannelAffinityCacheStats)
 			optionRoute.DELETE("/channel_affinity_cache", controller.ClearChannelAffinityCache)
 			optionRoute.POST("/rest_model_ratio", controller.ResetModelRatio)
+			optionRoute.GET("/r2_capture/stats", controller.GetR2CaptureStats)
+			optionRoute.POST("/r2_capture/test", controller.TestR2CaptureConnection)
+			optionRoute.POST("/r2_capture/prune", controller.PruneR2CaptureStorage)
 			optionRoute.GET("/waffo-pancake/catalog", controller.ListWaffoPancakeCatalog)
 			optionRoute.POST("/waffo-pancake/pair", controller.CreateWaffoPancakePair)
 			optionRoute.POST("/waffo-pancake/save", controller.SaveWaffoPancake)
@@ -422,6 +429,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
 		logRoute.GET("/export", middleware.AdminAuth(), controller.ExportAllLogs)
+		logRoute.GET("/capture", middleware.AdminAuth(), controller.GetLogPayloadCapture)
 		logRoute.GET("/self/export", middleware.UserAuth(), controller.ExportUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 

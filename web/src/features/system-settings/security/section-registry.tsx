@@ -21,6 +21,7 @@ import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import { KeyDisclosureSection } from './key-disclosure-section'
 
 const SECURITY_SECTIONS = [
   {
@@ -73,6 +74,18 @@ const SECURITY_SECTIONS = [
         defaultValues={{
           'token_setting.max_user_tokens':
             settings['token_setting.max_user_tokens'],
+        }}
+      />
+    ),
+  },
+  {
+    id: 'key-disclosure',
+    titleKey: 'Channel Key Security',
+    build: (settings: SecuritySettings) => (
+      <KeyDisclosureSection
+        defaultValues={{
+          ChannelKeyVerificationEnabled:
+            settings.ChannelKeyVerificationEnabled,
         }}
       />
     ),

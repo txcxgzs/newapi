@@ -22,6 +22,7 @@ import { toast } from 'sonner'
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getSelf } from '@/lib/api'
+import { reportDeviceFingerprint } from '@/lib/device-fingerprint'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerMessage,
@@ -52,6 +53,7 @@ export function useAffiliate() {
         setAffiliateCode(response.data)
         const link = generateAffiliateLink(response.data)
         setAffiliateLink(link)
+        void reportDeviceFingerprint('aff_visit', response.data)
       }
     } catch (error) {
       handleServerError(error)
@@ -63,7 +65,10 @@ export function useAffiliate() {
   // Copy affiliate link
   const copyAffiliateLink = useCallback(() => {
     copyToClipboard(affiliateLink)
-  }, [affiliateLink, copyToClipboard])
+    if (affiliateCode) {
+      void reportDeviceFingerprint('aff_copy', affiliateCode)
+    }
+  }, [affiliateCode, affiliateLink, copyToClipboard])
 
   // Transfer affiliate quota to balance
   const transferQuota = useCallback(async (quota: number): Promise<boolean> => {

@@ -33,6 +33,9 @@ import type {
   ManageUserAction,
   ManageUserQuotaPayload,
   ApiResponse,
+  InviteLookupData,
+  InviteRiskRecord,
+  UserDeviceSnapshot,
 } from './types'
 
 // A step-up proof is single-use, so the request carrying it must never be
@@ -272,5 +275,44 @@ export async function adminUnbindCustomOAuth(
     `/api/user/${userId}/oauth/bindings/${providerId}`,
     securityProofConfig(proofToken)
   )
+  return res.data
+}
+
+export async function lookupAffiliateCode(
+  affCode: string
+): Promise<ApiResponse<InviteLookupData>> {
+  const res = await api.get('/api/user/invite/lookup', {
+    params: { aff_code: affCode },
+  })
+  return res.data
+}
+
+export async function getInviteRiskRecords(params: {
+  aff_code?: string
+  username?: string
+  ip?: string
+  fingerprint_hash?: string
+  risk_level?: string
+  p?: number
+  page_size?: number
+}): Promise<
+  ApiResponse<{
+    items: InviteRiskRecord[]
+    total: number
+    page: number
+    page_size: number
+  }>
+> {
+  const res = await api.get('/api/user/invite/records', { params })
+  return res.data
+}
+
+export async function getUserDeviceHistory(
+  userId: number,
+  limit = 30
+): Promise<ApiResponse<UserDeviceSnapshot[]>> {
+  const res = await api.get(`/api/user/${userId}/devices`, {
+    params: { limit },
+  })
   return res.data
 }

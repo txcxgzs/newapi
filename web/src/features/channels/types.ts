@@ -270,12 +270,27 @@ export interface CopyChannelResponse {
 // Multi-Key Management Types
 // ============================================================================
 
+export interface KeySuccessPoint {
+  ts: number
+  success_rate: number
+  request_count: number
+  success_count: number
+}
+
 export interface KeyStatus {
   index: number
   status: number // 1: enabled, 2: manual disabled, 3: auto disabled
   disabled_time?: number
   reason?: string
   key_preview?: string
+  cooldown_until?: number
+  cooldown_seconds?: number
+  request_count?: number
+  success_count?: number
+  success_rate?: number
+  avg_latency_ms?: number
+  consecutive_fails?: number
+  recent_success_series?: KeySuccessPoint[]
 }
 
 export type MultiKeyConfirmAction = {
@@ -363,6 +378,8 @@ export interface MultiKeyManageParams {
     | 'disable_all_keys'
     | 'delete_key'
     | 'delete_disabled_keys'
+    | 'test_key'
+    | 'test_all_keys'
   key_index?: number
   page?: number
   page_size?: number

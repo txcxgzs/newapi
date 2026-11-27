@@ -181,3 +181,18 @@ export async function getTaskArtifacts(taskId: string) {
   )
   return parseTaskArtifactsResponse(response.data)
 }
+
+export async function getLogPayloadCapture(params: {
+  request_id?: string
+  log_id?: number
+}) {
+  const res = await api.get<import('./types').LogPayloadCaptureResponse>(
+    '/api/log/capture',
+    {
+      params,
+      skipBusinessError: true,
+      skipErrorHandler: true,
+    } satisfies ApiRequestConfig
+  )
+  return res.data
+}

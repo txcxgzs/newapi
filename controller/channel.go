@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -21,8 +22,10 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -617,6 +620,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	}
 
 	setting := channel.GetSetting()
+	if err := setting.ForcedResponse.Validate(); err != nil {
+		return err
+	}
 	if len(setting.RequestPlugins) > 0 {
 		saved := map[string]bool{}
 		for _, instance := range request_plugin_setting.GetInstances() {
@@ -1899,11 +1905,19 @@ type MultiKeyStatusResponse struct {
 }
 
 type KeyStatus struct {
-	Index        int    `json:"index"`
-	Status       int    `json:"status"` // 1: enabled, 2: disabled
-	DisabledTime int64  `json:"disabled_time,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	KeyPreview   string `json:"key_preview"` // first 10 chars of key for identification
+	Index               int                            `json:"index"`
+	Status              int                            `json:"status"` // 1: enabled, 2: disabled
+	DisabledTime        int64                          `json:"disabled_time,omitempty"`
+	Reason              string                         `json:"reason,omitempty"`
+	KeyPreview          string                         `json:"key_preview"` // masked key preview for identification
+	CooldownUntil       int64                          `json:"cooldown_until,omitempty"`
+	CooldownSeconds     int64                          `json:"cooldown_seconds,omitempty"`
+	RequestCount        int64                          `json:"request_count"`
+	SuccessCount        int64                          `json:"success_count"`
+	SuccessRate         float64                        `json:"success_rate"` // 0..100, -1 when untested
+	AvgLatencyMs        float64                        `json:"avg_latency_ms"`
+	ConsecutiveFails    int                            `json:"consecutive_fails"`
+	RecentSuccessSeries []model.ChannelKeySuccessPoint `json:"recent_success_series,omitempty"`
 }
 
 // ManageMultiKeys handles multi-key management operations
@@ -1912,6 +1926,11 @@ func ManageMultiKeys(c *gin.Context) {
 	err := c.ShouldBindJSON(&request)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+
+	if request.Action == "test_key" || request.Action == "test_all_keys" {
+		handleMultiKeyTestActions(c, request)
 		return
 	}
 
@@ -1950,6 +1969,7 @@ func ManageMultiKeys(c *gin.Context) {
 	switch request.Action {
 	case "get_key_status":
 		keys := channel.GetKeys()
+		perfMap := model.GetChannelKeyPerfSummaries(channel.Id, 24)
 
 		// Default pagination parameters
 		page := request.Page
@@ -1996,20 +2016,38 @@ func ManageMultiKeys(c *gin.Context) {
 				}
 			}
 
-			// Create key preview (first 10 chars); a plugin credential shows its label.
-			keyPreview := key
-			if preview, ok := service.PluginCredentialPreview(key); ok {
-				keyPreview = preview
-			} else if len(key) > 10 {
-				keyPreview = key[:10] + "..."
+			// Create masked key preview; a plugin credential shows its label.
+			keyPreview := service.MaskChannelKeyForLog(key)
+			var cooldownUntil, cooldownSeconds int64
+			if status == 1 {
+				if until, cooldownReason, active := model.GetMultiKeyCooldown(channel.Id, i); active {
+					cooldownUntil = until
+					cooldownSeconds = max(until-common.GetTimestamp(), 1)
+					if reason == "" && cooldownReason != "" {
+						reason = cooldownReason
+					}
+				}
 			}
 
+			perf := perfMap[i]
+			successRate := -1.0
+			if perf.RequestCount > 0 {
+				successRate = perf.SuccessRate
+			}
 			allKeyStatusList = append(allKeyStatusList, KeyStatus{
-				Index:        i,
-				Status:       status,
-				DisabledTime: disabledTime,
-				Reason:       reason,
-				KeyPreview:   keyPreview,
+				Index:               i,
+				Status:              status,
+				DisabledTime:        disabledTime,
+				Reason:              reason,
+				KeyPreview:          keyPreview,
+				CooldownUntil:       cooldownUntil,
+				CooldownSeconds:     cooldownSeconds,
+				RequestCount:        perf.RequestCount,
+				SuccessCount:        perf.SuccessCount,
+				SuccessRate:         successRate,
+				AvgLatencyMs:        perf.AvgLatencyMs,
+				ConsecutiveFails:    model.GetMultiKeyConsecutiveFails(channel.Id, i),
+				RecentSuccessSeries: perf.RecentSuccessSeries,
 			})
 		}
 
@@ -2126,6 +2164,8 @@ func ManageMultiKeys(c *gin.Context) {
 			return
 		}
 
+		model.ClearMultiKeyCooldown(channel.Id, keyIndex)
+		model.ClearMultiKeyConsecutiveFails(channel.Id, keyIndex)
 		model.InitChannelCache()
 		common.ApiSuccessT(c, "Key enabled", nil)
 		return
@@ -2146,6 +2186,8 @@ func ManageMultiKeys(c *gin.Context) {
 			return
 		}
 
+		model.ClearAllMultiKeyCooldowns(channel.Id)
+		model.ClearAllMultiKeyConsecutiveFails(channel.Id)
 		model.InitChannelCache()
 		common.ApiSuccessT(c, "Enabled {{count}} keys", nil, map[string]any{"count": enabledCount})
 		return
@@ -2352,6 +2394,176 @@ func ManageMultiKeys(c *gin.Context) {
 
 func multiKeyActionRequiresSensitiveWrite(action string) bool {
 	return action == "delete_key" || action == "delete_disabled_keys"
+}
+
+type multiKeyTestItemResult struct {
+	Index     int     `json:"index"`
+	Success   bool    `json:"success"`
+	Time      float64 `json:"time"`
+	Message   string  `json:"message,omitempty"`
+	ErrorCode string  `json:"error_code,omitempty"`
+}
+
+func runSingleMultiKeyProbe(ctx context.Context, channel *model.Channel, testUserID int, keyIndex int, keyVal string) multiKeyTestItemResult {
+	tik := time.Now()
+	idxCopy := keyIndex
+	result := testChannelWithKeyIndex(ctx, channel, testUserID, "", "", false, &idxCopy)
+	latencyMs := time.Since(tik).Milliseconds()
+	elapsedSec := float64(latencyMs) / 1000.0
+
+	if result.localErr != nil {
+		model.RecordChannelKeyPerfOutcomeSync(channel.Id, keyIndex, false, latencyMs)
+		fails := model.RecordMultiKeyAttemptFailure(channel.Id, keyIndex)
+		applyMultiKeyProbeFailureSideEffects(channel, keyVal, keyIndex, fails, result.newAPIError)
+		errCode := ""
+		if result.newAPIError != nil {
+			errCode = string(result.newAPIError.GetErrorCode())
+		}
+		return multiKeyTestItemResult{
+			Index:     keyIndex,
+			Success:   false,
+			Time:      elapsedSec,
+			Message:   result.localErr.Error(),
+			ErrorCode: errCode,
+		}
+	}
+	if result.newAPIError != nil {
+		model.RecordChannelKeyPerfOutcomeSync(channel.Id, keyIndex, false, latencyMs)
+		fails := model.RecordMultiKeyAttemptFailure(channel.Id, keyIndex)
+		applyMultiKeyProbeFailureSideEffects(channel, keyVal, keyIndex, fails, result.newAPIError)
+		return multiKeyTestItemResult{
+			Index:     keyIndex,
+			Success:   false,
+			Time:      elapsedSec,
+			Message:   result.newAPIError.Error(),
+			ErrorCode: string(result.newAPIError.GetErrorCode()),
+		}
+	}
+
+	model.RecordChannelKeyPerfOutcomeSync(channel.Id, keyIndex, true, latencyMs)
+	model.RecordMultiKeyAttemptSuccess(channel.Id, keyIndex)
+	model.ClearMultiKeyCooldown(channel.Id, keyIndex)
+	return multiKeyTestItemResult{
+		Index:   keyIndex,
+		Success: true,
+		Time:    elapsedSec,
+	}
+}
+
+func applyMultiKeyProbeFailureSideEffects(channel *model.Channel, keyVal string, keyIndex int, fails int, apiErr *types.NewAPIError) {
+	if channel == nil || apiErr == nil {
+		return
+	}
+	mkSetting := operation_setting.GetMultiKeySetting()
+	if fails < mkSetting.FailSwitchThreshold {
+		return
+	}
+	if service.ShouldDisableMultiKey(apiErr, channel.GetAutoBan()) {
+		reason := apiErr.Error()
+		model.MarkMultiKeyAutoDisabledInCache(channel.Id, keyVal, reason)
+		service.DisableChannel(*types.NewChannelError(channel.Id, channel.Type, channel.Name, true, keyVal, channel.GetAutoBan()), reason)
+	} else if apiErr.StatusCode == http.StatusTooManyRequests {
+		model.SetMultiKeyCooldown(channel.Id, keyIndex, time.Duration(mkSetting.CooldownSeconds)*time.Second, apiErr.Error())
+	}
+}
+
+func handleMultiKeyTestActions(c *gin.Context, request MultiKeyManageRequest) {
+	channel, err := model.CacheGetChannel(request.ChannelId)
+	if err != nil {
+		channel, err = model.GetChannelById(request.ChannelId, true)
+		if err != nil {
+			common.ApiErrorT(c, "Channel does not exist")
+			return
+		}
+	}
+	if !channel.ChannelInfo.IsMultiKey {
+		common.ApiErrorT(c, "This channel is not in multi-key mode")
+		return
+	}
+	testUserID, err := resolveChannelTestUserID(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	keys := channel.GetKeys()
+	if len(keys) == 0 {
+		common.ApiErrorT(c, "No keys available")
+		return
+	}
+
+	markAuditLogged(c)
+	reqCtx := context.Background()
+	if c.Request != nil {
+		reqCtx = c.Request.Context()
+	}
+
+	if request.Action == "test_key" {
+		if request.KeyIndex == nil {
+			common.ApiErrorT(c, "No key index specified")
+			return
+		}
+		keyIndex := *request.KeyIndex
+		if keyIndex < 0 || keyIndex >= len(keys) {
+			common.ApiErrorT(c, "Key index out of range")
+			return
+		}
+		res := runSingleMultiKeyProbe(reqCtx, channel, testUserID, keyIndex, keys[keyIndex])
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "",
+			"data":    res,
+		})
+		return
+	}
+
+	// test_all_keys: test all currently enabled keys with bounded concurrency.
+	var targetIndexes []int
+	for i := range keys {
+		status := common.ChannelStatusEnabled
+		if channel.ChannelInfo.MultiKeyStatusList != nil {
+			if s, ok := channel.ChannelInfo.MultiKeyStatusList[i]; ok {
+				status = s
+			}
+		}
+		if status == common.ChannelStatusEnabled {
+			targetIndexes = append(targetIndexes, i)
+		}
+	}
+	if len(targetIndexes) == 0 {
+		common.ApiErrorT(c, "No enabled keys to test")
+		return
+	}
+
+	results := make([]multiKeyTestItemResult, len(targetIndexes))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for pos, keyIdx := range targetIndexes {
+		wg.Add(1)
+		go func(p, idx int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[p] = runSingleMultiKeyProbe(reqCtx, channel, testUserID, idx, keys[idx])
+		}(pos, keyIdx)
+	}
+	wg.Wait()
+
+	passed := 0
+	for _, r := range results {
+		if r.Success {
+			passed++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"tested_count": len(results),
+			"passed_count": passed,
+			"failed_count": len(results) - passed,
+			"results":      results,
+		},
+	})
 }
 
 // OllamaPullModel 拉取 Ollama 模型

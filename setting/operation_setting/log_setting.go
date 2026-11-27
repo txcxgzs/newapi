@@ -17,11 +17,15 @@ type LogSetting struct {
 	// MaxRangeDays is the longest time range a user can search in their logs
 	// and dashboard, and the longest range any export can cover.
 	MaxRangeDays int `json:"max_range_days"`
+	// ForceRecordIpLog forces IP logging for all users' usage and error logs
+	// regardless of individual user privacy preferences.
+	ForceRecordIpLog bool `json:"force_record_ip_log"`
 }
 
 var logSetting = LogSetting{
 	UserExportEnabled: true,
 	MaxRangeDays:      365,
+	ForceRecordIpLog:  false,
 }
 
 func init() {

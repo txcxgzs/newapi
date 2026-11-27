@@ -40,6 +40,10 @@ const (
 	ContextKeyChannelIsMultiKey        ContextKey = "channel_is_multi_key"
 	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
 	ContextKeyChannelKey               ContextKey = "channel_key"
+	ContextKeyChannelKeyMask           ContextKey = "channel_key_mask"
+	ContextKeyTriedMultiKeyIndexes     ContextKey = "tried_multi_key_indexes"
+	ContextKeyUsedChannelKeys          ContextKey = "used_channel_keys"
+	ContextKeyPinnedMultiKeyIndex      ContextKey = "pinned_multi_key_index"
 	// ContextKeyProviderPlugin holds the jsplugin.PinnedPlugin whose relay
 	// routes serve this request on a task plugin channel.
 	ContextKeyProviderPlugin ContextKey = "provider_plugin"

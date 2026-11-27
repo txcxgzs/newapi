@@ -22,6 +22,7 @@ import { MonitoringSettingsSection } from '../integrations/monitoring-settings-s
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { LogSettingsSection } from '../maintenance/log-settings-section'
 import { PerformanceSection } from '../maintenance/performance-section'
+import { R2CaptureSection } from '../maintenance/r2-capture-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
@@ -109,8 +110,44 @@ const OPERATIONS_SECTIONS = [
             settings['log_setting.user_export_enabled'] ?? true,
           'log_setting.max_range_days':
             settings['log_setting.max_range_days'] ?? 365,
+          'log_setting.force_record_ip_log':
+            settings['log_setting.force_record_ip_log'] ?? false,
           'system_task_setting.retention_days':
             settings['system_task_setting.retention_days'] ?? 30,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'r2-capture',
+    titleKey: 'R2 Request & Response Archiving',
+    build: (settings: OperationsSettings) => (
+      <R2CaptureSection
+        defaultValues={{
+          'r2_capture.enabled': Boolean(settings['r2_capture.enabled']),
+          'r2_capture.endpoint': settings['r2_capture.endpoint'] ?? '',
+          'r2_capture.bucket': settings['r2_capture.bucket'] ?? '',
+          'r2_capture.region': settings['r2_capture.region'] ?? 'auto',
+          'r2_capture.access_key_id':
+            settings['r2_capture.access_key_id'] ?? '',
+          'r2_capture.secret_access_key': '',
+          'r2_capture.secret_configured': Boolean(
+            settings['r2_capture.secret_configured']
+          ),
+          'r2_capture.path_prefix':
+            settings['r2_capture.path_prefix'] ?? 'relay-captures',
+          'r2_capture.capture_mode': settings['r2_capture.capture_mode'] ?? 'all',
+          'r2_capture.target_user_ids':
+            settings['r2_capture.target_user_ids'] ?? '',
+          'r2_capture.target_token_ids':
+            settings['r2_capture.target_token_ids'] ?? '',
+          'r2_capture.target_channel_ids':
+            settings['r2_capture.target_channel_ids'] ?? '',
+          'r2_capture.max_body_kb': settings['r2_capture.max_body_kb'] ?? 128,
+          'r2_capture.max_storage_mb':
+            settings['r2_capture.max_storage_mb'] ?? 1024,
+          'r2_capture.strip_media': settings['r2_capture.strip_media'] ?? true,
+          'r2_capture.compact_sse': settings['r2_capture.compact_sse'] ?? true,
         }}
       />
     ),

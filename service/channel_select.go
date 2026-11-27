@@ -287,7 +287,9 @@ func selectOrderBookAutoChannel(
 			continue
 		}
 		if _, tried := usedChannelIDs[cand.Channel.Id]; tried {
-			continue
+			if !cand.Channel.ChannelInfo.IsMultiKey || !cand.Channel.HasUntriedEnabledKey(GetTriedMultiKeyIndexes(param.Ctx, cand.Channel.Id)) {
+				continue
+			}
 		}
 		if _, dup := seenChannelIDs[cand.Channel.Id]; dup {
 			continue
@@ -535,4 +537,58 @@ func pinnedChannelUnavailable(pin dto.ChannelPin, statusCode int, messageID stri
 // trail, which the retry log and the consume log's admin_info both read.
 func AppendUsedChannel(c *gin.Context, channelID int) {
 	c.Set("use_channel", append(c.GetStringSlice("use_channel"), fmt.Sprintf("%d", channelID)))
+}
+
+// GetTriedMultiKeyIndexes returns the set of key indexes already tried on
+// channelID during the current request.
+func GetTriedMultiKeyIndexes(c *gin.Context, channelID int) map[int]struct{} {
+	if c == nil || channelID <= 0 {
+		return nil
+	}
+	triedMap, ok := common.GetContextKeyType[map[int]map[int]struct{}](c, constant.ContextKeyTriedMultiKeyIndexes)
+	if !ok || triedMap == nil {
+		return nil
+	}
+	return triedMap[channelID]
+}
+
+// MaskChannelKeyForLog formats key safely for admin logs, using plugin
+// credential previews when available and prefix/suffix masking otherwise.
+func MaskChannelKeyForLog(key string) string {
+	if preview, ok := PluginCredentialPreview(key); ok {
+		return preview
+	}
+	return common.MaskKeyPreview(key)
+}
+
+// RecordSelectedChannelKeyForLog records the selected key mask, multi-key
+// index, and per-request key retry trail in Gin context.
+func RecordSelectedChannelKeyForLog(c *gin.Context, channel *model.Channel, key string, index int) {
+	if c == nil || channel == nil {
+		return
+	}
+	mask := MaskChannelKeyForLog(key)
+	common.SetContextKey(c, constant.ContextKeyChannelKeyMask, mask)
+
+	label := mask
+	if channel.ChannelInfo.IsMultiKey {
+		if mask != "" {
+			label = fmt.Sprintf("#%d (%s)", index+1, mask)
+		} else {
+			label = fmt.Sprintf("#%d", index+1)
+		}
+		triedMap, ok := common.GetContextKeyType[map[int]map[int]struct{}](c, constant.ContextKeyTriedMultiKeyIndexes)
+		if !ok || triedMap == nil {
+			triedMap = make(map[int]map[int]struct{})
+		}
+		if triedMap[channel.Id] == nil {
+			triedMap[channel.Id] = make(map[int]struct{})
+		}
+		triedMap[channel.Id][index] = struct{}{}
+		common.SetContextKey(c, constant.ContextKeyTriedMultiKeyIndexes, triedMap)
+	}
+	if label != "" {
+		existing, _ := common.GetContextKeyType[[]string](c, constant.ContextKeyUsedChannelKeys)
+		common.SetContextKey(c, constant.ContextKeyUsedChannelKeys, append(existing, label))
+	}
 }

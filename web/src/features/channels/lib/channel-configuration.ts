@@ -71,6 +71,14 @@ const CONFIGURATION_BLOCKS = {
       'force_format',
       'thinking_to_content',
       'upstream_privacy_sanitize',
+      'forced_response_enabled',
+      'forced_response_trigger_mode',
+      'forced_response_match_status_codes',
+      'forced_response_status_code',
+      'forced_response_content',
+      'forced_response_raw_body',
+      'forced_response_user_ids',
+      'forced_response_token_ids',
       'pass_through_body_enabled',
       'responses_websocket_enabled',
       'ollama_openai_chat',
@@ -179,6 +187,7 @@ export function getChannelConfigurationState(
       (values.type === 1 && values.force_format) ||
       values.thinking_to_content ||
       values.upstream_privacy_sanitize ||
+      values.forced_response_enabled ||
       (values.type !== CHANNEL_TYPE_ADVANCED_CUSTOM &&
         values.pass_through_body_enabled) ||
       ((supportsResponsesWebSocket(values.type) ||

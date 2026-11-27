@@ -413,18 +413,24 @@ export async function deleteDisabledChannels(): Promise<{
 }
 
 /**
- * Get channel key (requires 2FA verification)
+ * Get channel key (optional 2FA/Passkey verification based on system settings)
  */
 export async function getChannelKey(
   id: number,
-  proofToken: string,
+  proofToken?: string,
   signal?: AbortSignal
-): Promise<{ success: boolean; message?: string; data?: { key: string } }> {
+): Promise<{
+  success: boolean
+  code?: string
+  message?: string
+  data?: { key: string }
+}> {
+  const headers = proofToken ? { 'X-Security-Proof': proofToken } : undefined
   const res = await api.post(
     `/api/channel/${id}/key`,
     undefined,
     channelActionConfig({
-      headers: { 'X-Security-Proof': proofToken },
+      ...(headers ? { headers } : {}),
       signal,
     })
   )
@@ -605,6 +611,58 @@ export async function disableMultiKey(
     action: 'disable_key',
     key_index: keyIndex,
   }) as Promise<{ success: boolean; message?: string }>
+}
+
+export interface MultiKeyTestItemResult {
+  index: number
+  success: boolean
+  time: number
+  message?: string
+  error_code?: string
+}
+
+export async function testMultiKey(
+  channelId: number,
+  keyIndex: number
+): Promise<{
+  success: boolean
+  message?: string
+  data?: MultiKeyTestItemResult
+}> {
+  return manageMultiKeys({
+    channel_id: channelId,
+    action: 'test_key',
+    key_index: keyIndex,
+  }) as Promise<{
+    success: boolean
+    message?: string
+    data?: MultiKeyTestItemResult
+  }>
+}
+
+export async function testAllMultiKeys(channelId: number): Promise<{
+  success: boolean
+  message?: string
+  data?: {
+    tested_count: number
+    passed_count: number
+    failed_count: number
+    results: MultiKeyTestItemResult[]
+  }
+}> {
+  return manageMultiKeys({
+    channel_id: channelId,
+    action: 'test_all_keys',
+  }) as Promise<{
+    success: boolean
+    message?: string
+    data?: {
+      tested_count: number
+      passed_count: number
+      failed_count: number
+      results: MultiKeyTestItemResult[]
+    }
+  }>
 }
 
 /**

@@ -18,10 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, it, vi } from 'vitest'
+import { AxiosError, AxiosHeaders } from 'axios'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { api } from '@/lib/api'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { useChannelKeyDisclosure } from '../use-channel-key-disclosure'
 
@@ -73,7 +75,18 @@ function channelVerification() {
   }
 }
 
-afterEach(() => vi.restoreAllMocks())
+beforeEach(() => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ channelKeyVerificationEnabled: true })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  useSystemConfigStore
+    .getState()
+    .setConfig({ channelKeyVerificationEnabled: false })
+})
 
 it.each(['switch', 'close'] as const)(
   'discards a pending channel key response after %s',
@@ -150,4 +163,80 @@ it('cancels a pending verification when the selected channel changes', async () 
   })
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(post.mock.calls.map(([url]) => url)).toEqual(['/api/verify'])
+})
+
+it('reveals key directly without verification popup when disabled', async () => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ channelKeyVerificationEnabled: false })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { key: 'DIRECT_CHANNEL_KEY' } },
+  })
+  const get = vi.spyOn(api, 'get')
+  const user = userEvent.setup()
+  render(<Harness open channelId={123} />)
+
+  await user.click(screen.getByRole('button', { name: 'Reveal' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Channel key')).toHaveTextContent(
+      'DIRECT_CHANNEL_KEY'
+    )
+  )
+  expect(get).not.toHaveBeenCalled()
+  expect(post.mock.calls.map(([url]) => url)).toEqual(['/api/channel/123/key'])
+})
+
+it('falls back to verification dialog when server requires proof despite stale false config', async () => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ channelKeyVerificationEnabled: false })
+  const proof = channelVerification()
+  let keyCalls = 0
+  const post = vi.spyOn(api, 'post').mockImplementation((url) => {
+    if (url === '/api/verify') return Promise.resolve(proof)
+    if (url === '/api/channel/123/key') {
+      keyCalls += 1
+      if (keyCalls === 1) {
+        return Promise.reject(
+          new AxiosError(
+            'Forbidden',
+            'ERR_BAD_REQUEST',
+            undefined,
+            undefined,
+            {
+              status: 403,
+              statusText: 'Forbidden',
+              headers: new AxiosHeaders(),
+              config: { headers: new AxiosHeaders() },
+              data: { success: false, code: 'SECURITY_PROOF_REQUIRED' },
+            }
+          )
+        )
+      }
+      return Promise.resolve({
+        data: { success: true, data: { key: 'VERIFIED_CHANNEL_KEY' } },
+      })
+    }
+    throw new Error(`Unexpected POST ${url}`)
+  })
+
+  const user = userEvent.setup()
+  render(<Harness open channelId={123} />)
+  await user.click(screen.getByRole('button', { name: 'Reveal' }))
+  await user.type(
+    await screen.findByLabelText('Authenticator code or backup code'),
+    '123456'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Channel key')).toHaveTextContent(
+      'VERIFIED_CHANNEL_KEY'
+    )
+  )
+  expect(post.mock.calls.map(([url]) => url)).toEqual([
+    '/api/channel/123/key',
+    '/api/verify',
+    '/api/channel/123/key',
+  ])
 })

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -12,12 +13,165 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
+const (
+	ForcedResponseTriggerAlways   = "always"
+	ForcedResponseTriggerOnStatus = "on_status"
+)
+
+// ChannelForcedResponse configures channel-level forced mock/notice responses.
+// When TriggerMode is "always", matching requests short-circuit before calling
+// upstream. When TriggerMode is "on_status", matching upstream HTTP error codes
+// are rewritten to the configured StatusCode and Content.
+type ChannelForcedResponse struct {
+	Enabled          bool   `json:"enabled,omitempty"`
+	TriggerMode      string `json:"trigger_mode,omitempty"`
+	MatchStatusCodes string `json:"match_status_codes,omitempty"`
+	StatusCode       int    `json:"status_code,omitempty"`
+	Content          string `json:"content,omitempty"`
+	RawBody          bool   `json:"raw_body,omitempty"`
+	UserIDs          string `json:"user_ids,omitempty"`
+	TokenIDs         string `json:"token_ids,omitempty"`
+}
+
+func (r *ChannelForcedResponse) IsActive() bool {
+	return r != nil && r.Enabled
+}
+
+func (r *ChannelForcedResponse) NormalizedTriggerMode() string {
+	if r == nil {
+		return ForcedResponseTriggerAlways
+	}
+	if strings.EqualFold(strings.TrimSpace(r.TriggerMode), ForcedResponseTriggerOnStatus) {
+		return ForcedResponseTriggerOnStatus
+	}
+	return ForcedResponseTriggerAlways
+}
+
+func (r *ChannelForcedResponse) NormalizedStatusCode() int {
+	if r == nil || r.StatusCode < 100 || r.StatusCode > 599 {
+		return 200
+	}
+	return r.StatusCode
+}
+
+func splitForcedResponseTokens(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == '|' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+}
+
+func parsePositiveIDSet(raw string) (map[int]struct{}, error) {
+	tokens := splitForcedResponseTokens(raw)
+	if len(tokens) == 0 {
+		return nil, nil
+	}
+	set := make(map[int]struct{}, len(tokens))
+	for _, token := range tokens {
+		id, err := strconv.Atoi(token)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("invalid positive id %q", token)
+		}
+		set[id] = struct{}{}
+	}
+	return set, nil
+}
+
+func parseStatusCodeSet(raw string) (wildcard bool, codes map[int]struct{}, err error) {
+	tokens := splitForcedResponseTokens(raw)
+	if len(tokens) == 0 {
+		return false, nil, nil
+	}
+	codes = make(map[int]struct{}, len(tokens))
+	for _, token := range tokens {
+		if token == "*" || strings.EqualFold(token, "any") {
+			wildcard = true
+			continue
+		}
+		code, convErr := strconv.Atoi(token)
+		if convErr != nil || code < 100 || code > 599 {
+			return false, nil, fmt.Errorf("invalid HTTP status code %q", token)
+		}
+		codes[code] = struct{}{}
+	}
+	return wildcard, codes, nil
+}
+
+// Validate checks saved channel forced-response configuration.
+func (r *ChannelForcedResponse) Validate() error {
+	if r == nil {
+		return nil
+	}
+	mode := strings.ToLower(strings.TrimSpace(r.TriggerMode))
+	switch mode {
+	case "", ForcedResponseTriggerAlways, ForcedResponseTriggerOnStatus:
+	default:
+		return fmt.Errorf("invalid forced_response.trigger_mode: %s", r.TriggerMode)
+	}
+	if r.StatusCode != 0 && (r.StatusCode < 100 || r.StatusCode > 599) {
+		return fmt.Errorf("forced_response.status_code must be between 100 and 599")
+	}
+	if _, _, err := parseStatusCodeSet(r.MatchStatusCodes); err != nil {
+		return fmt.Errorf("forced_response.match_status_codes: %w", err)
+	}
+	if _, err := parsePositiveIDSet(r.UserIDs); err != nil {
+		return fmt.Errorf("forced_response.user_ids: %w", err)
+	}
+	if _, err := parsePositiveIDSet(r.TokenIDs); err != nil {
+		return fmt.Errorf("forced_response.token_ids: %w", err)
+	}
+	if r.Enabled && mode == ForcedResponseTriggerOnStatus && strings.TrimSpace(r.MatchStatusCodes) == "" {
+		return fmt.Errorf("forced_response.match_status_codes is required when trigger_mode is on_status")
+	}
+	return nil
+}
+
+// MatchesScope reports whether the request's userID / tokenID falls inside the
+// configured target scope (empty user_ids and token_ids matches every caller).
+func (r *ChannelForcedResponse) MatchesScope(userID int, tokenID int) bool {
+	if r == nil {
+		return false
+	}
+	userSet, userErr := parsePositiveIDSet(r.UserIDs)
+	tokenSet, tokenErr := parsePositiveIDSet(r.TokenIDs)
+	if userErr != nil || tokenErr != nil {
+		return false
+	}
+	if len(userSet) == 0 && len(tokenSet) == 0 {
+		return true
+	}
+	if _, ok := userSet[userID]; ok && userID > 0 {
+		return true
+	}
+	if _, ok := tokenSet[tokenID]; ok && tokenID > 0 {
+		return true
+	}
+	return false
+}
+
+// MatchesUpstreamStatus reports whether upstream HTTP statusCode should be
+// intercepted under TriggerMode == "on_status".
+func (r *ChannelForcedResponse) MatchesUpstreamStatus(statusCode int) bool {
+	if !r.IsActive() || r.NormalizedTriggerMode() != ForcedResponseTriggerOnStatus {
+		return false
+	}
+	wildcard, codes, err := parseStatusCodeSet(r.MatchStatusCodes)
+	if err != nil {
+		return false
+	}
+	if wildcard {
+		return statusCode >= 400 || statusCode == 0
+	}
+	_, matched := codes[statusCode]
+	return matched
+}
+
 type ChannelSettings struct {
-	TaskPluginKey             string `json:"task_plugin_key,omitempty"`
-	ForceFormat               bool   `json:"force_format,omitempty"`
-	ThinkingToContent         bool   `json:"thinking_to_content,omitempty"`
-	UpstreamPrivacySanitize   bool   `json:"upstream_privacy_sanitize,omitempty"`
-	Proxy                     string `json:"proxy"`
+	TaskPluginKey             string                 `json:"task_plugin_key,omitempty"`
+	ForceFormat               bool                   `json:"force_format,omitempty"`
+	ThinkingToContent         bool                   `json:"thinking_to_content,omitempty"`
+	UpstreamPrivacySanitize   bool                   `json:"upstream_privacy_sanitize,omitempty"`
+	ForcedResponse            *ChannelForcedResponse `json:"forced_response,omitempty"`
+	Proxy                     string                 `json:"proxy"`
 	PassThroughBodyEnabled    bool   `json:"pass_through_body_enabled,omitempty"`
 	ResponsesWebSocketEnabled bool   `json:"responses_websocket_enabled,omitempty"`
 	SystemPrompt              string `json:"system_prompt,omitempty"`

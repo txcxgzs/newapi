@@ -21,6 +21,9 @@ import type { ChannelAffinitySettings } from '../general/channel-affinity/types'
 export type RetrySettings = {
   RetryTimes: number
   AutomaticRetryStatusCodes: string
+  'multi_key_setting.fail_switch_threshold': number
+  'multi_key_setting.cooldown_seconds': number
+  'multi_key_setting.max_switches': number
 }
 export type HealthSettings = {
   ChannelDisableThreshold: string
@@ -44,6 +47,9 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   RetryTimes: 0,
   AutomaticRetryStatusCodes:
     '100-199,300-399,401-407,409-499,500-503,505-523,525-599',
+  'multi_key_setting.fail_switch_threshold': 2,
+  'multi_key_setting.cooldown_seconds': 60,
+  'multi_key_setting.max_switches': 0,
   ChannelDisableThreshold: '',
   AutomaticDisableChannelEnabled: false,
   AutomaticEnableChannelEnabled: false,

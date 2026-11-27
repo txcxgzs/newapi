@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { isAxiosError } from 'axios'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,14 +25,24 @@ import { useSecureVerification } from '@/features/auth/secure-verification'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { getChannelKey } from '../api'
+
+function isSecurityProofRequiredError(error: unknown): boolean {
+  if (!isAxiosError(error)) return false
+  const data = error.response?.data as { code?: unknown } | undefined
+  return data?.code === 'SECURITY_PROOF_REQUIRED'
+}
 
 export function useChannelKeyDisclosure(
   open: boolean,
   channelId: number | null
 ) {
   const { t } = useTranslation()
+  const channelKeyVerificationEnabled = useSystemConfigStore(
+    (s) => s.config.channelKeyVerificationEnabled === true
+  )
   const verification = useSecureVerification()
   const cancelVerification = verification.cancel
   const requestVerification = verification.requestVerification
@@ -52,11 +63,9 @@ export function useChannelKeyDisclosure(
     }
   }, [open, channelId, cancelVerification])
 
-  const handleRevealKey = useCallback(async () => {
-    if (!channelId || !open || operation.current) return
-    const current = new AbortController()
-    operation.current = current
-    try {
+  const revealWithProof = useCallback(
+    async (current: AbortController) => {
+      if (!channelId) return
       const proof = await requestVerification({
         scope: 'channel.key.read',
         context: { channel_id: channelId },
@@ -78,6 +87,46 @@ export function useChannelKeyDisclosure(
       }
       setDisclosedKey({ channelId, key: res.data?.key ?? '' })
       toast.success(t('Channel key unlocked'))
+    },
+    [channelId, requestVerification, t]
+  )
+
+  const handleRevealKey = useCallback(async () => {
+    if (!channelId || !open || operation.current) return
+    const current = new AbortController()
+    operation.current = current
+    try {
+      if (channelKeyVerificationEnabled) {
+        await revealWithProof(current)
+        return
+      }
+
+      setIsChannelKeyLoading(true)
+      try {
+        const res = await getChannelKey(channelId, undefined, current.signal)
+        if (operation.current !== current) return
+        if (!res.success && res.code === 'SECURITY_PROOF_REQUIRED') {
+          setIsChannelKeyLoading(false)
+          await revealWithProof(current)
+          return
+        }
+        if (!res.success) {
+          throw createServerError(res, t('Failed to fetch channel key'))
+        }
+        setDisclosedKey({ channelId, key: res.data?.key ?? '' })
+        toast.success(t('Channel key unlocked'))
+      } catch (directError) {
+        if (
+          operation.current === current &&
+          !current.signal.aborted &&
+          isSecurityProofRequiredError(directError)
+        ) {
+          setIsChannelKeyLoading(false)
+          await revealWithProof(current)
+          return
+        }
+        throw directError
+      }
     } catch (error) {
       if (operation.current === current && !current.signal.aborted) {
         handleServerError(AuthOperationError.from(error))
@@ -88,7 +137,7 @@ export function useChannelKeyDisclosure(
         setIsChannelKeyLoading(false)
       }
     }
-  }, [channelId, open, requestVerification, t])
+  }, [channelId, open, channelKeyVerificationEnabled, revealWithProof, t])
 
   const channelKey =
     open && disclosedKey?.channelId === channelId ? disclosedKey.key : null

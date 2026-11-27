@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import axios from 'axios'
 
 import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
+import { collectDeviceFingerprint } from '@/lib/device-fingerprint'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
   getServerErrorMessageKey,
@@ -66,11 +67,14 @@ export async function login(payload: LoginPayload): Promise<LoginResponse> {
     } else {
       passwordFields = { password: payload.password }
     }
+    const deviceFingerprint =
+      payload.device_fingerprint ?? (await collectDeviceFingerprint())
     const res = await api.post<LoginResponse>(
       `/api/user/login?turnstile=${turnstile}`,
       {
         username: payload.username,
         ...passwordFields,
+        device_fingerprint: deviceFingerprint,
       },
       { skipAuthRefresh: true }
     )
@@ -178,6 +182,8 @@ export async function createOAuthAuthorization(
   proofToken?: string
 ): Promise<{ state: string; authorizationUrl?: string }> {
   const aff = intent === 'login' ? getAffiliateCode() : ''
+  const deviceFingerprint =
+    intent === 'login' ? await collectDeviceFingerprint() : undefined
   const res = await api.post(
     '/api/oauth/state',
     {
@@ -186,6 +192,7 @@ export async function createOAuthAuthorization(
       aff: aff || undefined,
       scope: operation?.scope,
       ...(operation?.context ? { context: operation.context } : {}),
+      ...(deviceFingerprint ? { device_fingerprint: deviceFingerprint } : {}),
     },
     {
       skipAuthRefresh: intent === 'login',
@@ -248,9 +255,18 @@ export async function telegramLogin(
 
 // User registration
 export async function register(payload: RegisterPayload): Promise<ApiResponse> {
-  const res = await api.post(`/api/user/register`, payload, {
-    params: { turnstile: payload.turnstile ?? '' },
-  })
+  const deviceFingerprint =
+    payload.device_fingerprint ?? (await collectDeviceFingerprint())
+  const res = await api.post(
+    `/api/user/register`,
+    {
+      ...payload,
+      device_fingerprint: deviceFingerprint,
+    },
+    {
+      params: { turnstile: payload.turnstile ?? '' },
+    }
+  )
   return res.data
 }
 

@@ -12,13 +12,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// SecureVerificationRequired protects channel key disclosure. Other sensitive
-// operations validate their narrower proof scopes in their controller.
+// SecureVerificationRequired protects channel key disclosure when
+// common.ChannelKeyVerificationEnabled is enabled. Other sensitive operations
+// validate their narrower proof scopes in their controller.
 func SecureVerificationRequired() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, err := strconv.Atoi(c.Param("id"))
 		if err != nil || channelID <= 0 {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "code": "SECURITY_CONTEXT_INVALID", "message": service.ErrVerificationContextInvalid.Error()})
+			return
+		}
+		if !common.ChannelKeyVerificationEnabled {
+			c.Set("secure_verified", false)
+			c.Next()
 			return
 		}
 		context, err := common.Marshal(service.ChannelKeyReadContext{ChannelID: channelID})

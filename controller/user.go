@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -27,10 +29,11 @@ import (
 )
 
 type LoginRequest struct {
-	Username          string `json:"username"`
-	Password          string `json:"password"`
-	PasswordEncrypted string `json:"password_encrypted"`
-	EncryptionKeyID   string `json:"encryption_key_id"`
+	Username          string          `json:"username"`
+	Password          string          `json:"password"`
+	PasswordEncrypted string          `json:"password_encrypted"`
+	EncryptionKeyID   string          `json:"encryption_key_id"`
+	DeviceFingerprint json.RawMessage `json:"device_fingerprint,omitempty"`
 }
 
 func GetPasswordEncryptionKey(c *gin.Context) {
@@ -60,6 +63,9 @@ func Login(c *gin.Context) {
 	if err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
+	}
+	if len(loginRequest.DeviceFingerprint) > 0 {
+		c.Set("client_device_fp_raw", loginRequest.DeviceFingerprint)
 	}
 	username := loginRequest.Username
 	password := loginRequest.Password
@@ -128,7 +134,7 @@ func loginMethodFromContext(c *gin.Context) string {
 // recordLoginAudit 记录登录成功审计日志（对所有用户启用，仅记录成功，不记录失败）。
 func recordLoginAudit(user *model.User, c *gin.Context) {
 	method := loginMethodFromContext(c)
-	ip := c.ClientIP()
+	ip := common.ExtractRealClientIP(c)
 	extra := model.AuditOther{
 		LoginMethod: method,
 		UserAgent:   c.Request.UserAgent(),
@@ -177,14 +183,14 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 			user.Id,
 			expectedAuthVersion,
 			loginMethodFromContext(c),
-			c.ClientIP(),
+			common.ExtractRealClientIP(c),
 			c.Request.UserAgent(),
 		)
 	} else {
 		bundle, err = service.CreateLoginSession(
 			user.Id,
 			loginMethodFromContext(c),
-			c.ClientIP(),
+			common.ExtractRealClientIP(c),
 			c.Request.UserAgent(),
 		)
 	}
@@ -198,6 +204,21 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
 	c.Set("login_method", bundle.Session.LoginMethod)
 	model.UpdateUserLastLoginAt(user.Id)
+	if !c.GetBool("skip_login_device_event") {
+		var fpRaw json.RawMessage
+		if v, exists := c.Get("client_device_fp_raw"); exists {
+			fpRaw, _ = v.(json.RawMessage)
+		}
+		var fallbackMeta *common.ClientIPMeta
+		if v, exists := c.Get("client_device_fallback_ip_meta"); exists {
+			fallbackMeta, _ = v.(*common.ClientIPMeta)
+		}
+		action := "login"
+		if strings.HasPrefix(bundle.Session.LoginMethod, "oauth:") || bundle.Session.LoginMethod == "telegram" || bundle.Session.LoginMethod == "wechat" {
+			action = "oauth_login"
+		}
+		service.RecordUserDeviceEvent(c, user, action, "", fpRaw, fallbackMeta)
+	}
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)
 	recordLoginAudit(user, c)
@@ -223,12 +244,21 @@ func Register(c *gin.Context) {
 		common.ApiErrorT(c, "Password registration has been disabled by administrator, please use third-party account verification")
 		return
 	}
-	var user model.User
-	err := common.DecodeJson(c.Request.Body, &user)
+	rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 	if err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	var user model.User
+	err = common.Unmarshal(rawBody, &user)
+	if err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	var regExtra struct {
+		DeviceFingerprint json.RawMessage `json:"device_fingerprint"`
+	}
+	_ = common.Unmarshal(rawBody, &regExtra)
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
 	if user.Username == "" {
@@ -326,6 +356,12 @@ func Register(c *gin.Context) {
 			common.ApiErrorT(c, "Failed to create default token")
 			return
 		}
+	}
+
+	if inviterId > 0 {
+		service.RecordInviteAttribution(c, inviterId, &insertedUser, affCode, "password", regExtra.DeviceFingerprint, nil)
+	} else {
+		service.RecordUserDeviceEvent(c, &insertedUser, "register", "", regExtra.DeviceFingerprint, nil)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -457,6 +493,7 @@ func GetAffCode(c *gin.Context) {
 			return
 		}
 	}
+	service.RecordUserDeviceEvent(c, user, "aff_visit", user.AffCode, nil, nil)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -1398,6 +1435,11 @@ func TopUp(c *gin.Context) {
 		logger.LogError(c, common.LogText("failed to redeem key %s for user %d: %s", req.Key, id, err.Error()))
 		return
 	}
+	service.RecordUserDeviceEvent(c, &model.User{
+		Id:       id,
+		Username: c.GetString("username"),
+		Role:     c.GetInt("role"),
+	}, "topup_redeem", "", nil, nil)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

@@ -332,6 +332,10 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 
 	applyUsagePostProcessing(info, &simpleResponse.Usage, responseBody)
 
+	if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+		simpleResponse.Model = info.OriginModelName
+	}
+
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
 		if usageModified {
@@ -344,32 +348,13 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 			}
 		}
-		if shouldSanitizeUpstreamPrivacy(info) {
-			if info.OriginModelName != "" {
-				simpleResponse.Model = info.OriginModelName
-			}
-			if !forceFormat && ojson.GetBytes(responseBody, "choices.0.text").Exists() {
-				if info.OriginModelName != "" {
-					if patched, patchErr := ojson.SetBytes(responseBody, "model", info.OriginModelName); patchErr == nil {
-						responseBody = patched
-					}
-				}
-				if patched, patchErr := ojson.DeleteBytes(responseBody, "system_fingerprint"); patchErr == nil {
-					responseBody = patched
-				}
-				break
-			}
+		if forceFormat {
 			responseBody, err = common.Marshal(simpleResponse)
 			if err != nil {
 				return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 			}
-		} else if forceFormat {
-			responseBody, err = common.Marshal(simpleResponse)
-			if err != nil {
-				return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-			}
-		} else {
-			break
+		} else if shouldSanitizeUpstreamPrivacy(info) {
+			responseBody = relaycommon.SanitizeOpenAIJSONPayload(info, responseBody)
 		}
 	case types.RelayFormatClaude:
 		convertResult, err := service.ConvertResponse(c, info, types.RelayFormatClaude, &simpleResponse)

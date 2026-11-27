@@ -389,6 +389,7 @@ export type OperationsSettings = {
   LogConsumeEnabled: boolean
   'log_setting.user_export_enabled': boolean
   'log_setting.max_range_days': number
+  'log_setting.force_record_ip_log': boolean
   'system_task_setting.retention_days': number
   'performance_setting.disk_cache_enabled': boolean
   'performance_setting.disk_cache_threshold_mb': number
@@ -406,6 +407,51 @@ export type OperationsSettings = {
   'market_setting.upstream_usd_cny_rate': number
   'market_setting.fee_multiplier': number
   'market_setting.min_profit_mult': number
+  'r2_capture.enabled': boolean
+  'r2_capture.endpoint': string
+  'r2_capture.bucket': string
+  'r2_capture.region': string
+  'r2_capture.access_key_id': string
+  'r2_capture.secret_access_key': string
+  'r2_capture.secret_configured'?: boolean
+  'r2_capture.path_prefix': string
+  'r2_capture.capture_mode': string
+  'r2_capture.target_user_ids': string
+  'r2_capture.target_token_ids': string
+  'r2_capture.target_channel_ids': string
+  'r2_capture.max_body_kb': number
+  'r2_capture.max_storage_mb': number
+  'r2_capture.strip_media': boolean
+  'r2_capture.compact_sse': boolean
+}
+
+export type R2CaptureStats = {
+  object_count: number
+  total_compressed_bytes: number
+  total_raw_bytes: number
+  max_storage_mb: number
+  max_storage_bytes: number
+  usage_percent: number
+  enabled: boolean
+  ready: boolean
+}
+
+export type R2CaptureStatsResponse = {
+  success: boolean
+  message?: string
+  data?: R2CaptureStats
+}
+
+export type R2CapturePruneResponse = {
+  success: boolean
+  message?: string
+  data?: {
+    deleted: number
+    freed_bytes: number
+    object_count: number
+    total_compressed_bytes: number
+    total_raw_bytes: number
+  }
 }
 
 export type SecuritySettings = {
@@ -423,6 +469,7 @@ export type SecuritySettings = {
   'fetch_setting.allowed_ports': number[]
   'fetch_setting.apply_ip_filter_for_domain': boolean
   'token_setting.max_user_tokens': number
+  ChannelKeyVerificationEnabled: boolean
 }
 
 export type UpstreamChannel = {

@@ -449,10 +449,27 @@ export function useCommonLogsColumns(
             const channelIdDisplay = `#${log.channel}`
             const channelName = sensitiveVisible ? log.channel_name : '••••'
             const multiKeyIndex = other?.admin_info?.multi_key_index
+            const channelKeyMask = other?.admin_info?.channel_key_mask
+            const rawUseKey = other?.admin_info?.use_key ?? []
+            const useKey = Array.isArray(rawUseKey)
+              ? rawUseKey.map(String).filter(Boolean)
+              : []
             const showMultiKeyIndex =
               other?.admin_info?.is_multi_key === true &&
               typeof multiKeyIndex === 'number' &&
               Number.isFinite(multiKeyIndex)
+            const keyChain =
+              useKey.length > 1 ? useKey.join(' → ') : undefined
+            const displayKeyNo =
+              showMultiKeyIndex && multiKeyIndex != null ? multiKeyIndex + 1 : null
+            let keySummary = channelKeyMask || ''
+            if (displayKeyNo != null) {
+              keySummary = channelKeyMask
+                ? `#${displayKeyNo} · ${channelKeyMask}`
+                : `#${displayKeyNo}`
+            }
+            const maskedKeySummary =
+              displayKeyNo != null ? `#${displayKeyNo}` : '••••'
 
             return (
               <TooltipProvider>
@@ -471,18 +488,18 @@ export function useCommonLogsColumns(
                         showDot={false}
                         className='font-mono'
                       />
-                      {showMultiKeyIndex && (
+                      {displayKeyNo != null && (
                         <StatusBadge
-                          label={String(multiKeyIndex)}
+                          label={`#${displayKeyNo}`}
                           size='sm'
                           showDot={false}
                           copyable={false}
                           variant='neutral'
                           className='h-5 min-w-5 justify-center rounded-full px-1 font-mono text-xs'
-                          aria-label={`${t('Key')} ${multiKeyIndex}`}
+                          aria-label={`${t('Key')} #${displayKeyNo}`}
                         />
                       )}
-                      {hasRetryChain && (
+                      {(hasRetryChain || Boolean(keyChain)) && (
                         <Popover>
                           <PopoverTrigger
                             render={
@@ -505,10 +522,22 @@ export function useCommonLogsColumns(
                             className='w-64 text-xs'
                           >
                             <div className='flex flex-col gap-1'>
-                              <p className='font-medium'>{t('Retry Chain')}</p>
-                              <p className='text-muted-foreground font-mono break-all'>
-                                {channelChain}
-                              </p>
+                              {channelChain && (
+                                <>
+                                  <p className='font-medium'>{t('Retry Chain')}</p>
+                                  <p className='text-muted-foreground font-mono break-all'>
+                                    {channelChain}
+                                  </p>
+                                </>
+                              )}
+                              {keyChain && (
+                                <>
+                                  <p className='font-medium'>{t('Key Retry Chain')}</p>
+                                  <p className='text-muted-foreground font-mono break-all'>
+                                    {keyChain}
+                                  </p>
+                                </>
+                              )}
                             </div>
                           </PopoverContent>
                         </Popover>
@@ -540,6 +569,11 @@ export function useCommonLogsColumns(
                         {channelName}
                       </span>
                     )}
+                    {sensitiveVisible && channelKeyMask && (
+                      <span className='text-muted-foreground/70 truncate font-mono !text-[11px]'>
+                        {channelKeyMask}
+                      </span>
+                    )}
                   </TooltipTrigger>
                   <TooltipContent>
                     <div className='space-y-1'>
@@ -551,9 +585,14 @@ export function useCommonLogsColumns(
                           {t('Chain')}: {channelChain}
                         </p>
                       )}
-                      {showMultiKeyIndex && (
-                        <p className='text-muted-foreground text-xs'>
-                          {t('Key')}: {multiKeyIndex}
+                      {keySummary && (
+                        <p className='text-muted-foreground font-mono text-xs'>
+                          {t('Key')}: {sensitiveVisible ? keySummary : maskedKeySummary}
+                        </p>
+                      )}
+                      {keyChain && sensitiveVisible && (
+                        <p className='text-muted-foreground font-mono text-xs'>
+                          {t('Key Retry Chain')}: {keyChain}
                         </p>
                       )}
                       {affinity && (

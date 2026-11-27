@@ -22,19 +22,22 @@ import (
 const oauthAuthFlowTTL = 10 * time.Minute
 
 type oauthStateRequest struct {
-	Provider string          `json:"provider"`
-	Intent   string          `json:"intent"`
-	Aff      string          `json:"aff,omitempty"`
-	Scope    string          `json:"scope,omitempty"`
-	Context  json.RawMessage `json:"context,omitempty"`
+	Provider          string          `json:"provider"`
+	Intent            string          `json:"intent"`
+	Aff               string          `json:"aff,omitempty"`
+	Scope             string          `json:"scope,omitempty"`
+	Context           json.RawMessage `json:"context,omitempty"`
+	DeviceFingerprint json.RawMessage `json:"device_fingerprint,omitempty"`
 }
 
 type oauthFlowPayload struct {
-	AffiliateCode   string                         `json:"affiliate_code,omitempty"`
-	Verification    *service.OAuthVerificationFlow `json:"verification,omitempty"`
-	Telegram        *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
-	SessionIdentity *service.AuthIdentity          `json:"session_identity,omitempty"`
-	Authorization   *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
+	AffiliateCode     string                         `json:"affiliate_code,omitempty"`
+	DeviceFingerprint json.RawMessage                `json:"device_fingerprint,omitempty"`
+	InitIPMeta        *common.ClientIPMeta           `json:"init_ip_meta,omitempty"`
+	Verification      *service.OAuthVerificationFlow `json:"verification,omitempty"`
+	Telegram          *oauth.TelegramOAuthFlow       `json:"telegram,omitempty"`
+	SessionIdentity   *service.AuthIdentity          `json:"session_identity,omitempty"`
+	Authorization     *model.AuthFlowAuthorization   `json:"authorization,omitempty"`
 }
 
 // providerParams returns the params of messages that name the OAuth provider.
@@ -62,7 +65,13 @@ func GenerateOAuthCode(c *gin.Context) {
 	}
 	userID := 0
 	sessionID := ""
-	flowPayload := oauthFlowPayload{AffiliateCode: request.Aff}
+	initMeta := common.ExtractClientIPMeta(c)
+	fpRaw := service.ExtractClientFingerprintRaw(c, request.DeviceFingerprint)
+	flowPayload := oauthFlowPayload{
+		AffiliateCode:     request.Aff,
+		DeviceFingerprint: fpRaw,
+		InitIPMeta:        &initMeta,
+	}
 	bindingStarted := false
 	if request.Provider == "telegram" {
 		telegramFlow, err := oauth.NewTelegramOAuthFlow()
@@ -313,6 +322,7 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 		return
 	}
 	user, migration, err := findOrCreateOAuthUser(c, provider, oauthUser, token, payload.AffiliateCode)
+	isNewUser := c.GetBool("oauth_created_new_user")
 	if err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
@@ -337,6 +347,22 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 	if user.Status != common.UserStatusEnabled {
 		common.ApiErrorT(c, "User has been banned")
 		return
+	}
+
+	if isNewUser {
+		if user.InviterId > 0 {
+			service.RecordInviteAttribution(c, user.InviterId, user, payload.AffiliateCode, provider.GetName(), payload.DeviceFingerprint, payload.InitIPMeta)
+		} else {
+			service.RecordUserDeviceEvent(c, user, "oauth_register", "", payload.DeviceFingerprint, payload.InitIPMeta)
+		}
+		c.Set("skip_login_device_event", true)
+	} else {
+		if len(payload.DeviceFingerprint) > 0 {
+			c.Set("client_device_fp_raw", payload.DeviceFingerprint)
+		}
+		if payload.InitIPMeta != nil {
+			c.Set("client_device_fallback_ip_meta", payload.InitIPMeta)
+		}
 	}
 
 	// 9. Setup login
@@ -576,6 +602,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		user.FinalizeOAuthUserCreation(inviterId)
 	}
 
+	c.Set("oauth_created_new_user", true)
 	return user, nil, nil
 }
 
@@ -584,7 +611,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 // so the row carries the user's own role instead of the request context.
 func recordLegacyGitHubBindingAudit(c *gin.Context, user *model.User, success bool, params map[string]any) {
 	params["provider"], params["legacy_migration"], params["success"] = "github", true, success
-	model.RecordOperationAuditLog(user.Id, user.Role, auditContentEN("user.binding_bind", params), c.ClientIP(), "user.binding_bind", params, nil, &model.AuditRequestInfo{
+	model.RecordOperationAuditLog(user.Id, user.Role, auditContentEN("user.binding_bind", params), common.ExtractRealClientIP(c), "user.binding_bind", params, nil, &model.AuditRequestInfo{
 		Method: c.Request.Method, Route: c.FullPath(), Path: c.FullPath(), Status: c.Writer.Status(), Success: success,
 	}, c)
 }

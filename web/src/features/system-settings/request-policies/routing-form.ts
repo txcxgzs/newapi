@@ -12,6 +12,11 @@ export function createRoutingPolicySchema(t: TFunction) {
         (value) => parseHttpStatusCodeRules(value).ok,
         t('Invalid status code rules')
       ),
+    multi_key_setting: z.object({
+      fail_switch_threshold: z.number().int().min(1).max(20),
+      cooldown_seconds: z.number().int().min(5).max(3600),
+      max_switches: z.number().int().min(0).max(99),
+    }),
     channel_affinity_setting: z.object({
       enabled: z.boolean(),
       session_mode: z.enum(['', 'off', 'prefer', 'strict']),
@@ -49,6 +54,15 @@ export function routingPolicyFormValues(
   return {
     RetryTimes: Number(options.RetryTimes),
     AutomaticRetryStatusCodes: options.AutomaticRetryStatusCodes,
+    multi_key_setting: {
+      fail_switch_threshold: Number(
+        options['multi_key_setting.fail_switch_threshold'] ?? 2
+      ),
+      cooldown_seconds: Number(
+        options['multi_key_setting.cooldown_seconds'] ?? 60
+      ),
+      max_switches: Number(options['multi_key_setting.max_switches'] ?? 0),
+    },
     channel_affinity_setting: {
       enabled: options['channel_affinity_setting.enabled'] === 'true',
       session_mode: (options['channel_affinity_setting.session_mode'] ||
@@ -72,6 +86,12 @@ export function routingPolicyOptions(
   return {
     RetryTimes: String(values.RetryTimes),
     AutomaticRetryStatusCodes: values.AutomaticRetryStatusCodes,
+    ...Object.fromEntries(
+      Object.entries(values.multi_key_setting).map(([key, value]) => [
+        `multi_key_setting.${key}`,
+        String(value),
+      ])
+    ),
     ...Object.fromEntries(
       Object.entries(values.channel_affinity_setting).map(([key, value]) => [
         `channel_affinity_setting.${key}`,

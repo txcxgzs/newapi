@@ -36,6 +36,9 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 
 	info.ObserveResponseModel(chatResp.Model)
+	if shouldSanitizeUpstreamPrivacy(info) && info.OriginModelName != "" {
+		chatResp.Model = info.OriginModelName
+	}
 	if responseID := helper.GetResponseID(c); responseID != "" {
 		chatResp.Id = responseID
 	}
@@ -72,7 +75,7 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	responseID := helper.GetResponseID(c)
 	state, err := relayconvert.NewResponseStreamState(types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, relayconvert.ResponseStreamOptions{
 		ID:                 responseID,
-		Model:              info.UpstreamModelName,
+		Model:              info.ClientVisibleModel(info.UpstreamModelName),
 		EmitSequenceNumber: true,
 	})
 	if err != nil {
@@ -103,7 +106,11 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return true
 	}
 	failResponsesStream := func(err error) bool {
-		failureResults, handled := state.FailResponsesStream("server_error", err.Error(), "")
+		errMsg := err.Error()
+		if shouldSanitizeUpstreamPrivacy(info) {
+			errMsg = "Upstream service error"
+		}
+		failureResults, handled := state.FailResponsesStream("server_error", errMsg, "")
 		if !handled {
 			return false
 		}
@@ -156,6 +163,12 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 
 		info.ObserveResponseModel(chunk.Model)
+		if shouldSanitizeUpstreamPrivacy(info) {
+			if info.OriginModelName != "" {
+				chunk.Model = info.OriginModelName
+			}
+			chunk.SystemFingerprint = nil
+		}
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &chunk)
 		if err != nil {
 			if failResponsesStream(err) {

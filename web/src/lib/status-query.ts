@@ -99,6 +99,8 @@ export function mapStatusDataToConfig(
     displayTokenStatEnabled: data.display_token_stat_enabled as
       | boolean
       | undefined,
+    channelKeyVerificationEnabled:
+      data.channel_key_verification_enabled === true,
     currency,
   }
 }

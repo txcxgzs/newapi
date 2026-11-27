@@ -128,6 +128,12 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		other.SetAdmin("is_multi_key", true)
 		other.SetAdmin("multi_key_index", common.GetContextKeyInt(ctx, constant.ContextKeyChannelMultiKeyIndex))
 	}
+	if keyMask := common.GetContextKeyString(ctx, constant.ContextKeyChannelKeyMask); keyMask != "" {
+		other.SetAdmin("channel_key_mask", keyMask)
+	}
+	if usedKeys, ok := common.GetContextKeyType[[]string](ctx, constant.ContextKeyUsedChannelKeys); ok && len(usedKeys) > 0 {
+		other.SetAdmin("use_key", slices.Clone(usedKeys))
+	}
 	if common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens) {
 		other.SetAdmin("local_count_tokens", true)
 	}

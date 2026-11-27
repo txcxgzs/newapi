@@ -711,7 +711,19 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 	common.SetContextKey(c, constant.ContextKeyChannelModelMapping, channel.GetModelMapping())
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 
-	key, index, newAPIError := channel.GetNextEnabledKey()
+	var key string
+	var index int
+	var newAPIError *types.NewAPIError
+	if pinnedIdxRaw, hasPinned := common.GetContextKey(c, constant.ContextKeyPinnedMultiKeyIndex); hasPinned {
+		if pinnedIdx, ok := pinnedIdxRaw.(int); ok && pinnedIdx >= 0 {
+			if pinnedKey, found := channel.GetKeyByIndex(pinnedIdx); found {
+				key, index = pinnedKey, pinnedIdx
+			}
+		}
+	}
+	if key == "" {
+		key, index, newAPIError = channel.GetNextEnabledKeyExcluding(service.GetTriedMultiKeyIndexes(c, channel.Id))
+	}
 	if newAPIError != nil {
 		return newAPIError
 	}
@@ -722,6 +734,7 @@ func SetupContextForSelectedChannel(c *gin.Context, channel *model.Channel, mode
 		// 必须设置为 false，否则在重试到单个 key 的时候会导致日志显示错误
 		common.SetContextKey(c, constant.ContextKeyChannelIsMultiKey, false)
 	}
+	service.RecordSelectedChannelKeyForLog(c, channel, key, index)
 	// c.Request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", key))
 	common.SetContextKey(c, constant.ContextKeyChannelKey, key)
 	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, channel.GetBaseURL())

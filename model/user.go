@@ -109,8 +109,13 @@ type User struct {
 	Setting              string                     `json:"setting" gorm:"type:text;column:setting"`
 	Remark               string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
 	StripeCustomer       string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
-	CreatedAt            int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
-	LastLoginAt          int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
+	CreatedAt             int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	LastLoginAt           int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
+	RegisterIP            string                     `json:"register_ip" gorm:"type:varchar(64);column:register_ip;index"`
+	RegisterCFCountry     string                     `json:"register_cf_country" gorm:"type:varchar(16);column:register_cf_country"`
+	LastLoginIP           string                     `json:"last_login_ip" gorm:"type:varchar(64);column:last_login_ip;index"`
+	LastLoginCFCountry    string                     `json:"last_login_cf_country" gorm:"type:varchar(16);column:last_login_cf_country"`
+	LastFingerprintHash   string                     `json:"last_fingerprint_hash" gorm:"type:varchar(64);column:last_fingerprint_hash;index"`
 	AuthVersion           int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
 	AuditReasonRulesRaw   string                     `json:"-" gorm:"type:text;column:audit_reason_rules"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`

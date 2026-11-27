@@ -63,6 +63,8 @@ import { BILLING_PRICING_VARS } from '@/features/pricing/lib/billing-expr'
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+
+import { R2CaptureViewer } from './r2-capture-viewer'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
@@ -668,6 +670,23 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const useChannel = other?.admin_info?.use_channel
   const channelChain =
     useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
+  const multiKeyIndex = other?.admin_info?.multi_key_index
+  const channelKeyMask = other?.admin_info?.channel_key_mask
+  const showMultiKeyIndex =
+    other?.admin_info?.is_multi_key === true &&
+    typeof multiKeyIndex === 'number' &&
+    Number.isFinite(multiKeyIndex)
+  const displayKeyNo =
+    showMultiKeyIndex && multiKeyIndex != null ? multiKeyIndex + 1 : null
+  let requestKeyDisplay: string | undefined = channelKeyMask || undefined
+  if (displayKeyNo != null) {
+    requestKeyDisplay = channelKeyMask
+      ? `#${displayKeyNo} (${channelKeyMask})`
+      : `#${displayKeyNo}`
+  }
+  const useKey = other?.admin_info?.use_key
+  const keyRetryChain =
+    Array.isArray(useKey) && useKey.length > 1 ? useKey.join(' → ') : undefined
   const reasoningEffortVariant = getReasoningEffortVariant(
     other?.reasoning_effort
   )
@@ -763,6 +782,12 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
           {channelChain && props.isAdmin && (
             <DetailRow label={t('Retry Chain')} value={channelChain} mono />
+          )}
+          {requestKeyDisplay && props.isAdmin && (
+            <DetailRow label={t('Request Key')} value={requestKeyDisplay} mono />
+          )}
+          {keyRetryChain && props.isAdmin && (
+            <DetailRow label={t('Key Retry Chain')} value={keyRetryChain} mono />
           )}
 
           {props.log.token_name && (
@@ -1457,6 +1482,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
               </p>
             </div>
           </div>
+        )}
+
+        {props.isAdmin && props.open && (
+          <R2CaptureViewer log={props.log} isAdmin={props.isAdmin} />
         )}
       </div>
     </Dialog>

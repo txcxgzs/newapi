@@ -100,6 +100,10 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	return testChannelWithKeyIndex(ctx, channel, testUserID, testModel, endpointType, isStream, nil)
+}
+
+func testChannelWithKeyIndex(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool, keyIndexOverride *int) testResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -210,6 +214,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	c.Set("base_url", channel.GetBaseURL())
 	group, _ := model.GetUserGroup(testUserID, false)
 	c.Set("group", group)
+	if keyIndexOverride != nil && *keyIndexOverride >= 0 {
+		common.SetContextKey(c, constant.ContextKeyPinnedMultiKeyIndex, *keyIndexOverride)
+	}
 
 	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, testModel)
 	if newAPIError != nil {

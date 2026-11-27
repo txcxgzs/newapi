@@ -86,7 +86,7 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
+		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" || k == "r2_capture.secret_configured" {
 			continue
 		}
 		value := common.Interface2String(v)
@@ -95,7 +95,8 @@ func GetOptions(c *gin.Context) {
 			strings.HasSuffix(k, "Key") ||
 			strings.HasSuffix(k, "secret") ||
 			strings.HasSuffix(k, "api_key") ||
-			strings.HasSuffix(k, "private_key")
+			strings.HasSuffix(k, "private_key") ||
+			strings.HasSuffix(k, "secret_access_key")
 		if isSensitiveKey {
 			continue
 		}
@@ -109,6 +110,9 @@ func GetOptions(c *gin.Context) {
 	}
 	options = append(options, &model.Option{
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
+	})
+	options = append(options, &model.Option{
+		Key: "r2_capture.secret_configured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["r2_capture.secret_access_key"]) != ""),
 	})
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,
@@ -222,6 +226,22 @@ func UpdateOption(c *gin.Context) {
 		if err := service.ValidateTaskArtifactBaseURL(option.Value.(string)); err != nil {
 			common.ApiError(c, err)
 			return
+		}
+	}
+	if strings.HasPrefix(option.Key, "r2_capture.") {
+		field := strings.TrimPrefix(option.Key, "r2_capture.")
+		valStr := option.Value.(string)
+		if err := operation_setting.ValidateR2CaptureOption(field, valStr); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if field == "enabled" && strings.EqualFold(strings.TrimSpace(valStr), "true") {
+			cfg := operation_setting.GetR2CaptureSetting()
+			cfg.Enabled = true
+			if !cfg.IsReady() {
+				common.ApiError(c, errors.New("R2 endpoint, bucket, access_key_id and secret_access_key must be configured before enabling capture"))
+				return
+			}
 		}
 	}
 	switch option.Key {

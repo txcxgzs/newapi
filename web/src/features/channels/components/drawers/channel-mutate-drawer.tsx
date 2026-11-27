@@ -339,6 +339,14 @@ const SENSITIVE_FORM_FIELDS = [
   'force_format',
   'thinking_to_content',
   'upstream_privacy_sanitize',
+  'forced_response_enabled',
+  'forced_response_trigger_mode',
+  'forced_response_match_status_codes',
+  'forced_response_status_code',
+  'forced_response_content',
+  'forced_response_raw_body',
+  'forced_response_user_ids',
+  'forced_response_token_ids',
   'proxy',
   'http_protocol',
   'http2_connection_shards',
@@ -2158,6 +2166,231 @@ export function ChannelMutateDrawer({
         </FormItem>
       )}
     />
+  )
+
+  const forcedResponseEnabled = form.watch('forced_response_enabled') === true
+  const forcedResponseTriggerMode =
+    form.watch('forced_response_trigger_mode') || 'always'
+
+  const forcedResponseFields = (
+    <div className='border-border/70 rounded-lg border'>
+      <FormField
+        control={form.control}
+        name='forced_response_enabled'
+        render={({ field }) => (
+          <FormItem className='flex items-center justify-between gap-3 px-4 py-3'>
+            <div className='space-y-0.5'>
+              <FormLabel>{t('Forced channel response')}</FormLabel>
+              <FormDescription>
+                {t(
+                  'Force returning a custom message and HTTP status code without retrying or affecting channel/key bans'
+                )}
+              </FormDescription>
+            </div>
+            <FormControl>
+              <Switch
+                disabled={sensitiveLocked}
+                checked={field.value === true}
+                onCheckedChange={field.onChange}
+              />
+            </FormControl>
+          </FormItem>
+        )}
+      />
+
+      {forcedResponseEnabled && (
+        <div className='border-border/70 space-y-4 border-t px-4 py-3'>
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <FormField
+              control={form.control}
+              name='forced_response_trigger_mode'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Trigger mode')}</FormLabel>
+                  <Select
+                    disabled={sensitiveLocked || isSubmitting}
+                    value={field.value || 'always'}
+                    onValueChange={(value) =>
+                      field.onChange(
+                        value === 'on_status' ? 'on_status' : 'always'
+                      )
+                    }
+                  >
+                    <FormControl>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        <SelectItem value='always'>
+                          {t('Always intercept (skip upstream)')}
+                        </SelectItem>
+                        <SelectItem value='on_status'>
+                          {t('On upstream status codes')}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FormDescription>
+                    {t(
+                      'Always returns immediately without calling upstream; status mode rewrites matching upstream failures'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name='forced_response_status_code'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Response HTTP status code')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={100}
+                      max={599}
+                      disabled={sensitiveLocked || isSubmitting}
+                      value={field.value ?? 200}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim()
+                        field.onChange(raw ? Number(raw) : 200)
+                      }}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      '200 returns a normal model reply and charges normally; 4xx/5xx returns a formatted error'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          {forcedResponseTriggerMode === 'on_status' && (
+            <FormField
+              control={form.control}
+              name='forced_response_match_status_codes'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Match upstream status codes')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      disabled={sensitiveLocked || isSubmitting}
+                      placeholder='429, 500, 502, 503'
+                      {...field}
+                      value={field.value || ''}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Comma-separated HTTP status codes to intercept (or * for all errors >= 400)'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          )}
+
+          <FormField
+            control={form.control}
+            name='forced_response_content'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Forced response content')}</FormLabel>
+                <FormControl>
+                  <Textarea
+                    rows={3}
+                    disabled={sensitiveLocked || isSubmitting}
+                    placeholder={t(
+                      'e.g. This channel will recover in 3 minutes. Official API: https://example.com'
+                    )}
+                    {...field}
+                    value={field.value || ''}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Automatically formatted as OpenAI/Claude/Gemini/Responses reply (supports streaming SSE) when HTTP 2xx'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <div className='grid gap-4 sm:grid-cols-2'>
+            <FormField
+              control={form.control}
+              name='forced_response_user_ids'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Target user IDs (optional)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      disabled={sensitiveLocked || isSubmitting}
+                      placeholder={t('Leave empty for all, e.g. 12, 34')}
+                      {...field}
+                      value={field.value || ''}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name='forced_response_token_ids'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Target token IDs (optional)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      disabled={sensitiveLocked || isSubmitting}
+                      placeholder={t('Leave empty for all, e.g. 101, 102')}
+                      {...field}
+                      value={field.value || ''}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+
+          <FormField
+            control={form.control}
+            name='forced_response_raw_body'
+            render={({ field }) => (
+              <FormItem className='flex items-center justify-between gap-3 pt-1'>
+                <div className='space-y-0.5'>
+                  <FormLabel>{t('Return raw body')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Send content verbatim as JSON/text instead of wrapping into model reply payload'
+                    )}
+                  </FormDescription>
+                </div>
+                <FormControl>
+                  <Switch
+                    disabled={sensitiveLocked || isSubmitting}
+                    checked={field.value === true}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </FormItem>
+            )}
+          />
+        </div>
+      )}
+    </div>
   )
 
   const taskPollingFields = (
@@ -5164,6 +5397,7 @@ export function ChannelMutateDrawer({
                 {ollamaOpenAIChatFields}
                 {thinkingFields}
                 {upstreamPrivacySanitizeFields}
+                {forcedResponseFields}
                 {passthroughFields}
                 {systemPromptFields}
                 {systemPromptOverrideFields}

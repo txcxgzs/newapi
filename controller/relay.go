@@ -100,6 +100,31 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		requestplugin.Report(c, relayFormat, relayInfo, ingressRecord, newAPIError)
 	}()
 
+	var r2CaptureWriter *service.CaptureResponseWriter
+	if relayFormat != types.RelayFormatOpenAIRealtime &&
+		service.ShouldAttachR2Capture(common.GetContextKeyInt(c, constant.ContextKeyUserId), common.GetContextKeyInt(c, constant.ContextKeyTokenId)) {
+		r2CaptureWriter = service.NewCaptureResponseWriter(c.Writer, service.ComputeR2CaptureBufferLimit(operation_setting.GetR2CaptureSetting()))
+		c.Writer = r2CaptureWriter
+	}
+	// Registered before the error-writing defer below so LIFO runs it AFTER
+	// either the normal handler response or newAPIError JSON has finished writing.
+	defer func() {
+		if r2CaptureWriter == nil {
+			return
+		}
+		var channelID int
+		var modelName string
+		var isStream bool
+		if relayInfo != nil {
+			if relayInfo.ChannelMeta != nil {
+				channelID = relayInfo.ChannelId
+			}
+			modelName = relayInfo.OriginModelName
+			isStream = relayInfo.IsStream
+		}
+		service.EnqueueR2Capture(c, r2CaptureWriter, channelID, modelName, isStream)
+	}()
+
 	defer func() {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
@@ -205,6 +230,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 	basePriceData := relayInfo.PriceData
+	var sameMultiKeyChannel *model.Channel
+	sameMultiKeyGroup := ""
+	sameChannelKeySwitches := 0
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.PriceData = basePriceData
@@ -212,7 +240,19 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
 		relayInfo.RetryIndex = retryParam.GetRetry()
-		channel, channelErr := getChannel(c, relayInfo, retryParam)
+		var channel *model.Channel
+		var channelErr *types.NewAPIError
+		if sameMultiKeyChannel != nil {
+			channel, channelErr = retrySameMultiKeyChannel(c, relayInfo, sameMultiKeyChannel, sameMultiKeyGroup)
+			c.Set(string(constant.ContextKeyPinnedMultiKeyIndex), -1)
+			sameMultiKeyChannel = nil
+			if channelErr != nil && channelErr.GetErrorCode() == types.ErrorCodeChannelNoAvailableKey {
+				channel, channelErr = getChannel(c, relayInfo, retryParam)
+			}
+		} else {
+			c.Set(string(constant.ContextKeyPinnedMultiKeyIndex), -1)
+			channel, channelErr = getChannel(c, relayInfo, retryParam)
+		}
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
 			newAPIError = channelErr
@@ -242,6 +282,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		// The request plugins' reply checks read the answer this attempt
 		// writes; without a reply instance nothing changes.
 		attemptStart := time.Now()
+		relayInfo.InitChannelMeta(c)
+		if relay.ShouldApplyPreAttemptForcedResponse(c, relayInfo) {
+			finishForcedReply := requestplugin.Reply(c, relayFormat, relayInfo)
+			handled := relay.ApplyForcedRelayResponse(c, relayFormat, relayInfo, ws)
+			finishForcedReply()
+			if handled {
+				relayInfo.LastError = nil
+				newAPIError = nil
+				return
+			}
+		}
+
 		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
@@ -256,19 +308,59 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
+			if channel != nil && channel.ChannelInfo.IsMultiKey {
+				keyIdx := common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+				model.RecordMultiKeyAttemptSuccess(channel.Id, keyIdx)
+				model.RecordChannelKeyPerfOutcome(channel.Id, keyIdx, true, time.Since(attemptStart).Milliseconds())
+			}
 			service.RecordRelayChannelSuccess(relayInfo, attemptStart, relayInfo.PerformanceOutputTokens)
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
 		}
 
+		if relay.ShouldApplyPostAttemptForcedResponse(c, relayInfo, newAPIError) {
+			finishForcedReply := requestplugin.Reply(c, relayFormat, relayInfo)
+			handled := relay.ApplyForcedRelayResponse(c, relayFormat, relayInfo, ws)
+			finishForcedReply()
+			if handled {
+				relayInfo.LastError = nil
+				newAPIError = nil
+				return
+			}
+		}
+
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 		service.RecordRelayChannelFailure(channel.Id, relayInfo.OriginModelName, newAPIError, attemptStart)
-
-		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
-		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
+
+		remainingRetries := common.RetryTimes - retryParam.GetRetry()
+		if pinnedIdx, retrySameKey := service.ShouldRetryCurrentMultiKey(c, channel, newAPIError, remainingRetries); retrySameKey {
+			service.RecordPolicyFailure(c, channel.Id, newAPIError, service.PolicyDecision{Action: "retry", Reason: "multi_key_same_key_retry", Source: "multi_key"})
+			common.SetContextKey(c, constant.ContextKeyPinnedMultiKeyIndex, pinnedIdx)
+			sameMultiKeyChannel = channel
+			sameMultiKeyGroup = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+			if sameMultiKeyGroup == "" {
+				sameMultiKeyGroup = relayInfo.UsingGroup
+			}
+			continue
+		}
+
+		if service.CanRetryMultiKeySameChannel(c, channel, newAPIError, sameChannelKeySwitches, remainingRetries) {
+			service.RecordPolicyFailure(c, channel.Id, newAPIError, service.PolicyDecision{Action: "retry", Reason: "multi_key_switch_key", Source: "multi_key"})
+			sameMultiKeyChannel = channel
+			sameMultiKeyGroup = common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+			if sameMultiKeyGroup == "" {
+				sameMultiKeyGroup = relayInfo.UsingGroup
+			}
+			sameChannelKeySwitches++
+			continue
+		}
+		sameChannelKeySwitches = 0
+
+		decision := service.DecideRelayRetry(c, newAPIError, remainingRetries)
+		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 
 		if decision.Action != "retry" {
 			break
@@ -283,39 +375,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 }
 
 func isClientSafeRelayError(apiErr *types.NewAPIError) bool {
-	if apiErr == nil || apiErr.GetErrorType() != types.ErrorTypeNewAPIError {
-		return false
-	}
-	switch apiErr.GetErrorCode() {
-	case types.ErrorCodeInvalidRequest,
-		types.ErrorCodeBadRequestBody,
-		types.ErrorCodeReadRequestBodyFailed,
-		types.ErrorCodeAccessDenied,
-		types.ErrorCodeSensitiveWordsDetected,
-		types.ErrorCodeInsufficientUserQuota,
-		types.ErrorCodePreConsumeTokenQuotaFailed,
-		types.ErrorCodeModelNotFound:
-		return true
-	default:
-		return false
-	}
+	return relaycommon.IsClientSafeRelayError(apiErr)
 }
 
 func sanitizeClientRelayError(apiErr *types.NewAPIError, requestId string) *types.NewAPIError {
-	if isClientSafeRelayError(apiErr) {
-		apiErr.SetMessage(common.MessageWithRequestId(apiErr.Error(), requestId))
-		return apiErr
-	}
-	statusCode := apiErr.StatusCode
-	if statusCode <= 0 {
-		statusCode = http.StatusBadGateway
-	}
-	msg := common.MessageWithRequestId(fmt.Sprintf("Upstream service error (status %d)", statusCode), requestId)
-	return types.NewOpenAIError(
-		fmt.Errorf("%s", msg),
-		types.ErrorCodeBadResponse,
-		statusCode,
-	)
+	return relaycommon.SanitizeClientRelayError(apiErr, requestId)
 }
 
 func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
@@ -374,18 +438,41 @@ var upgrader = websocket.Upgrader{
 	},
 }
 
+func retrySameMultiKeyChannel(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, selectGroup string) (*model.Channel, *types.NewAPIError) {
+	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
+	service.RequestPolicy(c).BeginAttempt(channel, selectGroup)
+	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
+	if newAPIError != nil {
+		return nil, newAPIError
+	}
+	service.ApplySelectedChannelOrderBookContext(c, info, channel, selectGroup)
+	return channel, nil
+}
+
 func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service.RetryParam) (*model.Channel, *types.NewAPIError) {
 	if info.ChannelMeta == nil {
-		autoBan := c.GetBool("auto_ban")
-		autoBanInt := 1
-		if !autoBan {
-			autoBanInt = 0
+		channelID := c.GetInt("channel_id")
+		var channel *model.Channel
+		if common.MemoryCacheEnabled {
+			if cachedCh, err := model.CacheGetChannel(channelID); err == nil && cachedCh != nil {
+				channel = cachedCh
+			}
 		}
-		channel := &model.Channel{
-			Id:      c.GetInt("channel_id"),
-			Type:    c.GetInt("channel_type"),
-			Name:    c.GetString("channel_name"),
-			AutoBan: &autoBanInt,
+		if channel == nil {
+			autoBan := c.GetBool("auto_ban")
+			autoBanInt := 1
+			if !autoBan {
+				autoBanInt = 0
+			}
+			channel = &model.Channel{
+				Id:      channelID,
+				Type:    c.GetInt("channel_type"),
+				Name:    c.GetString("channel_name"),
+				AutoBan: &autoBanInt,
+				ChannelInfo: model.ChannelInfo{
+					IsMultiKey: common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
+				},
+			}
 		}
 		service.RequestPolicy(c).BeginAttempt(channel, info.UsingGroup)
 		return channel, nil

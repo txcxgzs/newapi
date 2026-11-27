@@ -58,7 +58,13 @@ import {
   enableAllMultiKeys,
   disableAllMultiKeys,
   deleteDisabledMultiKeys,
+  testMultiKey,
+  testAllMultiKeys,
 } from '../../api'
+import {
+  formatLatency,
+  getSuccessRateDotClass,
+} from '@/features/performance-metrics/lib/format'
 import {
   CHANNEL_TYPE_TASK_PLUGIN,
   MULTI_KEY_FILTER_OPTIONS,
@@ -118,6 +124,8 @@ export function MultiKeyManageDialog({
   const [confirmAction, setConfirmAction] =
     useState<MultiKeyConfirmAction | null>(null)
   const [isPerformingAction, setIsPerformingAction] = useState(false)
+  const [testingKeyIndex, setTestingKeyIndex] = useState<number | null>(null)
+  const [isTestingAll, setIsTestingAll] = useState(false)
   // A confirmed action reloads the table, which can remove the button that
   // asked for it. Focus then comes back into this dialog rather than to
   // whatever opened the dialog, so the next Escape closes only this dialog.
@@ -269,6 +277,112 @@ export function MultiKeyManageDialog({
     return formatTimestamp(timestamp)
   }
 
+  const handleTestSingleKey = async (keyIndex: number) => {
+    if (!currentRow) return
+    setTestingKeyIndex(keyIndex)
+    try {
+      const response = await testMultiKey(currentRow.id, keyIndex)
+      if (response?.success && response.data) {
+        if (response.data.success) {
+          toast.success(
+            t('Key #{{num}} test passed ({{time}}s)', {
+              num: keyIndex + 1,
+              time: response.data.time.toFixed(2),
+            })
+          )
+        } else {
+          toast.error(
+            t('Key #{{num}} test failed: {{message}}', {
+              num: keyIndex + 1,
+              message: response.data.message || t('Unknown error'),
+            })
+          )
+        }
+        await loadKeyStatus(currentPage, pageSize)
+      } else {
+        handleServerError(response, t('Operation failed'))
+      }
+    } catch (error: unknown) {
+      handleServerError(error, t('Operation failed'))
+    } finally {
+      setTestingKeyIndex(null)
+    }
+  }
+
+  const handleTestAllKeys = async () => {
+    if (!currentRow) return
+    setIsTestingAll(true)
+    try {
+      const response = await testAllMultiKeys(currentRow.id)
+      if (response?.success && response.data) {
+        const { tested_count, passed_count, failed_count } = response.data
+        if (failed_count === 0) {
+          toast.success(
+            t('Tested {{tested}} keys: {{passed}} passed', {
+              tested: tested_count,
+              passed: passed_count,
+            })
+          )
+        } else {
+          toast.warning(
+            t('Tested {{tested}} keys: {{passed}} passed, {{failed}} failed', {
+              tested: tested_count,
+              passed: passed_count,
+              failed: failed_count,
+            })
+          )
+        }
+        await loadKeyStatus(currentPage, pageSize)
+      } else {
+        handleServerError(response, t('Operation failed'))
+      }
+    } catch (error: unknown) {
+      handleServerError(error, t('Operation failed'))
+    } finally {
+      setIsTestingAll(false)
+    }
+  }
+
+  const renderKeyPerfCell = (key: KeyStatus) => {
+    const rate = key.success_rate
+    const hasRate = rate != null && Number.isFinite(rate) && rate >= 0
+    const samples = (key.recent_success_series ?? []).slice(-24)
+    const latencyLabel = formatLatency(key.avg_latency_ms ?? 0)
+    return (
+      <div className='w-32 space-y-1 text-xs tabular-nums'>
+        <div className='text-muted-foreground flex items-center justify-between gap-1 text-[11px] leading-4'>
+          <span className='font-mono'>
+            {hasRate ? `${rate.toFixed(1)}%` : '—'}
+          </span>
+          <span className='font-mono'>
+            {key.request_count ? `${key.request_count} req` : latencyLabel}
+          </span>
+        </div>
+        <div
+          role='img'
+          aria-label={t('Success rate')}
+          className='flex h-3 w-24 items-center gap-px'
+        >
+          {samples.length > 0 ? (
+            samples.map((point) => (
+              <span
+                key={point.ts}
+                aria-hidden
+                title={`${point.success_rate.toFixed(1)}% (${point.success_count}/${point.request_count})`}
+                className={cn(
+                  'h-full w-[3px] shrink-0 rounded-xs',
+                  getSuccessRateDotClass(point.success_rate)
+                )}
+              />
+            ))
+          ) : (
+            <span className='text-muted-foreground'>—</span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   if (!currentRow) return null
 
   return (
@@ -368,6 +482,17 @@ export function MultiKeyManageDialog({
                 <RefreshCw className='h-4 w-4' />
               </Button>
 
+              {enabledCount > 0 && (
+                <Button
+                  variant='outline'
+                  size='sm'
+                  onClick={() => void handleTestAllKeys()}
+                  disabled={isTestingAll || isLoading}
+                >
+                  {isTestingAll ? t('Testing...') : t('Test All')}
+                </Button>
+              )}
+
               {manualDisabledCount + autoDisabledCount > 0 && (
                 <Button
                   variant='default'
@@ -439,15 +564,45 @@ export function MultiKeyManageDialog({
                   {
                     id: 'index',
                     header: t('Index'),
-                    className: 'w-20',
+                    className: 'w-40',
                     cellClassName: 'font-mono text-sm',
-                    cell: (key) => `#${key.index + 1}`,
+                    cell: (key) => (
+                      <div className='flex flex-col'>
+                        <span>#{key.index + 1}</span>
+                        {key.key_preview && (
+                          <span className='text-muted-foreground text-xs'>
+                            {key.key_preview}
+                          </span>
+                        )}
+                      </div>
+                    ),
                   },
                   {
                     id: 'status',
                     header: t('Status'),
-                    className: 'w-32',
-                    cell: (key) => renderStatusBadge(key.status),
+                    className: 'w-36',
+                    cell: (key) => (
+                      <div className='flex flex-col gap-1'>
+                        {renderStatusBadge(key.status)}
+                        {key.cooldown_seconds != null &&
+                          key.cooldown_seconds > 0 && (
+                            <StatusBadge
+                              label={t('Cooling {{seconds}}s', {
+                                seconds: key.cooldown_seconds,
+                              })}
+                              variant='warning'
+                              showDot={false}
+                              copyable={false}
+                            />
+                          )}
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'health',
+                    header: t('Success rate'),
+                    className: 'w-36',
+                    cell: (key) => renderKeyPerfCell(key),
                   },
                   ...(keyBalances
                     ? [
@@ -504,6 +659,8 @@ export function MultiKeyManageDialog({
                         keyIndex={key.index}
                         status={key.status}
                         canDelete={canEditSensitive}
+                        isTesting={testingKeyIndex === key.index || isTestingAll}
+                        onTest={(idx) => void handleTestSingleKey(idx)}
                         onAction={openConfirm}
                       />
                     ),

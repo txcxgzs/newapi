@@ -21,7 +21,7 @@ import (
 
 // 辅助函数
 func shouldSanitizeUpstreamPrivacy(info *relaycommon.RelayInfo) bool {
-	return info != nil && info.ChannelMeta != nil && info.ChannelSetting.UpstreamPrivacySanitize
+	return info.ShouldSanitizeUpstreamPrivacy()
 }
 
 func HandleStreamFormat(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
@@ -44,6 +44,12 @@ func handleClaudeFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	var streamResponse dto.ChatCompletionsStreamResponse
 	if err := common.Unmarshal(common.StringToByteSlice(data), &streamResponse); err != nil {
 		return err
+	}
+	if shouldSanitizeUpstreamPrivacy(info) {
+		if info.OriginModelName != "" {
+			streamResponse.Model = info.OriginModelName
+		}
+		streamResponse.SystemFingerprint = nil
 	}
 
 	if streamResponse.Usage != nil {
@@ -68,6 +74,12 @@ func handleGeminiFormat(c *gin.Context, data string, info *relaycommon.RelayInfo
 	if err := common.Unmarshal(common.StringToByteSlice(data), &streamResponse); err != nil {
 		logger.LogError(c, common.LogText("failed to unmarshal stream response: %s", err.Error()))
 		return err
+	}
+	if shouldSanitizeUpstreamPrivacy(info) {
+		if info.OriginModelName != "" {
+			streamResponse.Model = info.OriginModelName
+		}
+		streamResponse.SystemFingerprint = nil
 	}
 
 	state, err := chatToGeminiStreamState(info, &streamResponse)
@@ -224,6 +236,12 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 			common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
 			return
 		}
+		if shouldSanitizeUpstreamPrivacy(info) {
+			if info.OriginModelName != "" {
+				streamResponse.Model = info.OriginModelName
+			}
+			streamResponse.SystemFingerprint = nil
+		}
 
 		info.ClaudeConvertInfo.Usage = usage
 
@@ -247,6 +265,12 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 		if err := common.Unmarshal(common.StringToByteSlice(lastStreamData), &streamResponse); err != nil {
 			common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
 			return
+		}
+		if shouldSanitizeUpstreamPrivacy(info) {
+			if info.OriginModelName != "" {
+				streamResponse.Model = info.OriginModelName
+			}
+			streamResponse.SystemFingerprint = nil
 		}
 
 		state, err := chatToGeminiStreamState(info, &streamResponse)

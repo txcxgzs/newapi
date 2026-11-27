@@ -205,7 +205,9 @@ export interface LogOtherData {
     request_plugins?: RequestPluginAdminStep[]
     is_multi_key?: boolean
     multi_key_index?: number
+    channel_key_mask?: string
     use_channel?: number[]
+    use_key?: string[]
     local_count_tokens?: boolean
     usage_billing_path?: UsageBillingPath | string
     channel_affinity?: ChannelAffinityInfo
@@ -625,4 +627,48 @@ export interface UserInfo {
   aff_count?: number
   aff_quota?: number
   remark?: string
+}
+
+export interface LogPayloadCaptureArchive {
+  v: number
+  request_id: string
+  method: string
+  path: string
+  model?: string
+  http_status: number
+  content_type?: string
+  is_stream?: boolean
+  truncated?: boolean
+  raw_bytes: number
+  request_body?: string
+  response_body?: string
+  captured_at: number
+}
+
+export interface LogPayloadCaptureMeta {
+  id: number
+  request_id: string
+  user_id: number
+  token_id: number
+  channel_id: number
+  model_name: string
+  http_status: number
+  is_stream: boolean
+  object_key: string
+  raw_bytes: number
+  compressed_bytes: number
+  truncated: boolean
+  created_at: number
+}
+
+export interface LogPayloadCaptureData {
+  found: boolean
+  meta?: LogPayloadCaptureMeta
+  archive?: LogPayloadCaptureArchive
+}
+
+export interface LogPayloadCaptureResponse {
+  success: boolean
+  message?: string
+  data?: LogPayloadCaptureData
 }

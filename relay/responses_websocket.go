@@ -235,6 +235,9 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		c.Request.ContentLength = int64(len(create.Body))
 		callErr := s.runCall(c, state, create)
 		upstreamURLs = common.UpstreamAddresses(c)
+		if callErr != nil {
+			callErr = relaycommon.SanitizeClientRelayErrorForContext(c, callErr)
+		}
 		return callErr
 	})
 	if apiErr != nil && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden) {
@@ -415,6 +418,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	// stopped ends with the error instead.
 	var responseID string
 	terminalOf := func(incoming responsesWSMessage) *responsesWSMessage {
+		if incoming.kind == websocket.TextMessage {
+			incoming.body = relaycommon.SanitizeResponsesWSEventPayload(c, info, incoming.body)
+		}
 		if socket != nil && stopErr == nil && incoming.kind == websocket.TextMessage {
 			if body := socket.Terminal(incoming.body); body != nil {
 				incoming.body = body
@@ -424,8 +430,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		if stopErr == nil {
 			return &incoming
 		}
-		openAIErr := stopErr.ToOpenAIError(common.UpstreamAddresses(c)...)
-		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: stopErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
+		sanitizedStopErr := relaycommon.SanitizeClientRelayErrorForContext(c, stopErr)
+		openAIErr := sanitizedStopErr.ToOpenAIError(common.UpstreamAddresses(c)...)
+		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: sanitizedStopErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
 		return &responsesWSMessage{kind: websocket.TextMessage, body: body}
 	}
 	// finishSocket ends the reply check of a response that ended without
@@ -497,7 +504,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 							}
 							continue
 						}
-						if err := s.writeClient(incoming.kind, incoming.body); err != nil {
+						if err := s.writeClient(incoming.kind, relaycommon.SanitizeResponsesWSEventPayload(c, info, incoming.body)); err != nil {
 							s.shutdown(websocket.CloseInternalServerErr, "")
 						}
 						// Only a control error in this stream resolves its pending control.
@@ -558,10 +565,14 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				return nil
 			}
 			if stopErr == nil {
+				body := incoming.body
+				if incoming.kind == websocket.TextMessage {
+					body = relaycommon.SanitizeResponsesWSEventPayload(c, info, body)
+				}
 				if socket != nil && incoming.kind == websocket.TextMessage {
-					socket.Event(incoming.body)
+					socket.Event(body)
 					stopErr = socket.Stopped()
-				} else if err := s.writeClient(incoming.kind, incoming.body); err != nil {
+				} else if err := s.writeClient(incoming.kind, body); err != nil {
 					s.shutdown(websocket.CloseInternalServerErr, "")
 				}
 			}

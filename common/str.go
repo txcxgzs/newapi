@@ -138,3 +138,19 @@ func MaskEmail(email string) string {
 func MaskSensitiveInfo(str string, upstreamURLs ...string) string {
 	return kitutil.MaskSensitiveInfo(str, upstreamURLs...)
 }
+
+// MaskKeyPreview formats a channel API key for admin-only logs so keys with
+// shared prefixes remain distinguishable without exposing full secrets.
+func MaskKeyPreview(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if len(key) <= 4 {
+		return "***"
+	}
+	if len(key) <= 10 {
+		return key[:2] + "..." + key[len(key)-2:]
+	}
+	return key[:6] + "..." + key[len(key)-4:]
+}

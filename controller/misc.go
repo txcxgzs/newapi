@@ -88,9 +88,11 @@ func GetStatus(c *gin.Context) {
 		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
 		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
 		"register_enabled":              common.RegisterEnabled,
-		"password_login_enabled":        common.PasswordLoginEnabled,
-		"password_register_enabled":     common.PasswordRegisterEnabled,
-		"default_use_auto_group":        setting.DefaultUseAutoGroup,
+		"password_login_enabled":           common.PasswordLoginEnabled,
+		"password_register_enabled":        common.PasswordRegisterEnabled,
+		"channel_key_verification_enabled": common.ChannelKeyVerificationEnabled,
+		"force_record_ip_log":              operation_setting.GetLogSetting().ForceRecordIpLog,
+		"default_use_auto_group":           setting.DefaultUseAutoGroup,
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
 

@@ -354,7 +354,7 @@ func setAccessTokenContext(c *gin.Context, lookup *accessTokenLookup) {
 	if alreadySet {
 		return
 	}
-	if err := model.TouchUserAccessToken(lookup.token.Id, c.ClientIP(), common.GetTimestamp()); err != nil {
+	if err := model.TouchUserAccessToken(lookup.token.Id, common.ExtractRealClientIP(c), common.GetTimestamp()); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("access token last-use update failed (token_id=%d): %v", lookup.token.Id, err))
 	}
 }
@@ -688,7 +688,7 @@ func TokenAuth() func(c *gin.Context) {
 
 		allowIps := token.GetIpLimits()
 		if len(allowIps) > 0 {
-			clientIp := c.ClientIP()
+			clientIp := common.ExtractRealClientIP(c)
 			logger.LogDebug(c, "Token has IP restrictions, checking client IP %s", clientIp)
 			ip := net.ParseIP(clientIp)
 			if ip == nil {

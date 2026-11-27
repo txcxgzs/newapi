@@ -253,8 +253,13 @@ export function useUsersColumns(): ColumnDef<User>[] {
               data-table-text='secondary'
               className='min-w-0 space-y-1 text-xs font-normal'
             >
-              {(affCount > 0 || affHistoryQuota !== 0) && (
+              {(affCount > 0 || affHistoryQuota !== 0 || user.aff_code) && (
                 <LongText>
+                  {user.aff_code && (
+                    <span className='mr-2 font-mono font-medium'>
+                      {user.aff_code}
+                    </span>
+                  )}
                   {t('Invited {{count}} users', { count: affCount })} ·{' '}
                   {t('Earnings')}:{' '}
                   <span className='tabular-nums'>
@@ -271,6 +276,43 @@ export function useUsersColumns(): ColumnDef<User>[] {
           )
         },
         size: 240,
+        enableSorting: false,
+        meta: { mobileHidden: true },
+      },
+      {
+        id: 'network_ip',
+        header: t('IP Telemetry'),
+        cell: ({ row }) => {
+          const user = row.original
+          if (!user.register_ip && !user.last_login_ip) {
+            return <span className='text-muted-foreground text-xs'>-</span>
+          }
+          return (
+            <div className='min-w-0 space-y-0.5 font-mono text-xs'>
+              {user.last_login_ip && (
+                <div className='truncate'>
+                  <span className='text-muted-foreground font-sans'>
+                    {t('Last')}:{' '}
+                  </span>
+                  {user.last_login_ip}
+                  {user.last_login_cf_country
+                    ? ` (${user.last_login_cf_country})`
+                    : ''}
+                </div>
+              )}
+              {user.register_ip && (
+                <div className='text-muted-foreground truncate'>
+                  <span className='font-sans'>{t('Reg')}: </span>
+                  {user.register_ip}
+                  {user.register_cf_country
+                    ? ` (${user.register_cf_country})`
+                    : ''}
+                </div>
+              )}
+            </div>
+          )
+        },
+        size: 210,
         enableSorting: false,
         meta: { mobileHidden: true },
       },

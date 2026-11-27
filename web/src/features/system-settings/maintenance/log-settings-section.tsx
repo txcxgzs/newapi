@@ -53,6 +53,7 @@ const logSettingsSchema = z.object({
   log_setting: z.object({
     user_export_enabled: z.boolean(),
     max_range_days: z.number().int().min(1),
+    force_record_ip_log: z.boolean(),
   }),
   system_task_setting: z.object({
     retention_days: z.number().int().min(1),
@@ -66,6 +67,7 @@ type LogSettingsSectionProps = {
     LogConsumeEnabled: boolean
     'log_setting.user_export_enabled': boolean
     'log_setting.max_range_days': number
+    'log_setting.force_record_ip_log'?: boolean
     'system_task_setting.retention_days': number
   }
 }
@@ -83,6 +85,9 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
         user_export_enabled:
           props.defaultValues['log_setting.user_export_enabled'],
         max_range_days: props.defaultValues['log_setting.max_range_days'],
+        force_record_ip_log: Boolean(
+          props.defaultValues['log_setting.force_record_ip_log']
+        ),
       },
       system_task_setting: {
         retention_days:
@@ -109,12 +114,16 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
       ],
       ['log_setting.max_range_days', values.log_setting.max_range_days],
       [
+        'log_setting.force_record_ip_log',
+        values.log_setting.force_record_ip_log,
+      ],
+      [
         'system_task_setting.retention_days',
         values.system_task_setting.retention_days,
       ],
     ] as const
     for (const [key, value] of changes) {
-      if (value === props.defaultValues[key]) continue
+      if (value === (props.defaultValues[key] ?? false)) continue
       await updateOption.mutateAsync({ key, value })
     }
   }
@@ -146,6 +155,31 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                     <FormDescription>
                       {t(
                         'Track per-request consumption to power usage analytics. Keeping this on increases database writes.'
+                      )}
+                    </FormDescription>
+                  </SettingsSwitchContent>
+                  <FormControl>
+                    <Switch
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </SettingsSwitchItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='log_setting.force_record_ip_log'
+              render={({ field }) => (
+                <SettingsSwitchItem>
+                  <SettingsSwitchContent>
+                    <FormLabel>
+                      {t('Force record IP address for all users')}
+                    </FormLabel>
+                    <FormDescription>
+                      {t(
+                        'Log real client IP addresses (Cloudflare-aware) for all usage and error logs even when users disable personal IP logging.'
                       )}
                     </FormDescription>
                   </SettingsSwitchContent>

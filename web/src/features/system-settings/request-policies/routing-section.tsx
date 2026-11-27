@@ -101,6 +101,14 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
         if (key === 'AutomaticRetryStatusCodes') {
           return value !== parseHttpStatusCodeRules(previous).normalized
         }
+        if (key.startsWith('multi_key_setting.') && previous === undefined) {
+          const fallbackDefaults: Record<string, string> = {
+            'multi_key_setting.fail_switch_threshold': '2',
+            'multi_key_setting.cooldown_seconds': '60',
+            'multi_key_setting.max_switches': '0',
+          }
+          return value !== fallbackDefaults[key]
+        }
         return value !== previous
       })
     )

@@ -29,6 +29,7 @@ import { TitledCard } from '@/components/ui/titled-card'
 import { updateUserSettings } from '@/features/profile/api'
 import { parseUserSettings } from '@/features/profile/lib/format'
 import type { UserProfile } from '@/features/profile/types'
+import { useStatus } from '@/hooks/use-status'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -39,6 +40,10 @@ type PrivacyCardProps = {
 
 export function PrivacyCard(props: PrivacyCardProps) {
   const { t } = useTranslation()
+  const { status } = useStatus()
+  const enforcedByAdmin = Boolean(
+    status?.force_record_ip_log ?? status?.data?.force_record_ip_log
+  )
   const [recordIpLog, setRecordIpLog] = useState(() =>
     Boolean(parseUserSettings(props.profile.setting).record_ip_log)
   )
@@ -70,19 +75,26 @@ export function PrivacyCard(props: PrivacyCardProps) {
       disableHoverEffect
     >
       <div className='flex items-center justify-between gap-4'>
-        <Label htmlFor='security-record-ip'>{t('Record IP Address')}</Label>
+        <div className='space-y-1'>
+          <Label htmlFor='security-record-ip'>{t('Record IP Address')}</Label>
+          {enforcedByAdmin && (
+            <p className='text-muted-foreground text-xs'>
+              {t('Enforced globally by administrator')}
+            </p>
+          )}
+        </div>
         <Switch
           id='security-record-ip'
-          checked={recordIpLog}
+          checked={enforcedByAdmin || recordIpLog}
           onCheckedChange={setRecordIpLog}
-          disabled={save.isPending}
+          disabled={save.isPending || enforcedByAdmin}
         />
       </div>
       <div className='mt-4 flex justify-end'>
         <Button
           type='button'
           onClick={() => save.mutate()}
-          disabled={save.isPending}
+          disabled={save.isPending || enforcedByAdmin}
         >
           {save.isPending && <Loader2 className='size-4 animate-spin' />}
           {save.isPending ? t('Saving...') : t('Save Settings')}

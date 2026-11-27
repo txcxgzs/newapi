@@ -22,6 +22,8 @@ import type {
   ConfirmPaymentComplianceResponse,
   FetchUpstreamRatiosRequest,
   LogCleanupTask,
+  R2CapturePruneResponse,
+  R2CaptureStatsResponse,
   SystemOptionsResponse,
   SystemTaskListResponse,
   SystemTaskFilters,
@@ -122,6 +124,33 @@ export async function fetchUpstreamRatios(request: FetchUpstreamRatiosRequest) {
   const res = await api.post<UpstreamRatiosResponse>(
     '/api/ratio_sync/fetch',
     request
+  )
+  return res.data
+}
+
+export async function getR2CaptureStats() {
+  const res = await api.get<R2CaptureStatsResponse>('/api/option/r2_capture/stats')
+  return res.data
+}
+
+export async function testR2CaptureConnection(payload?: {
+  endpoint?: string
+  bucket?: string
+  region?: string
+  access_key_id?: string
+  secret_access_key?: string
+}) {
+  const res = await api.post<UpdateOptionResponse>(
+    '/api/option/r2_capture/test',
+    payload ?? {}
+  )
+  return res.data
+}
+
+export async function pruneR2CaptureStorage(mode: 'budget' | 'all' = 'budget') {
+  const res = await api.post<R2CapturePruneResponse>(
+    '/api/option/r2_capture/prune',
+    { mode }
   )
   return res.data
 }

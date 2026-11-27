@@ -80,6 +80,79 @@ export function RetrySection() {
             </FormItem>
           )}
         />
+        <div className='border-t pt-4'>
+          <p className='text-sm font-medium'>{t('Multi-key failover policy')}</p>
+          <div className='mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3'>
+            <FormField
+              control={form.control}
+              name='multi_key_setting.fail_switch_threshold'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Failures before key switch (K)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={1}
+                      max={20}
+                      step={1}
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Consecutive failures required before switching/cooling a key'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='multi_key_setting.cooldown_seconds'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('429 cooldown (seconds)')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={5}
+                      max={3600}
+                      step={1}
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('Temporary cooldown duration after 429 rate limits')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='multi_key_setting.max_switches'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Max key switches per channel')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      max={99}
+                      step={1}
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t('0 uses the global retry budget without an extra cap')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+        </div>
       </div>
     </SettingsCard>
   )

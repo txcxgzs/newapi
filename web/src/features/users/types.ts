@@ -58,6 +58,11 @@ export const userSchema = z.object({
   created_at: z.number().optional(),
   updated_at: z.number().optional(),
   last_login_at: z.number().optional(),
+  register_ip: z.string().optional(),
+  register_cf_country: z.string().optional(),
+  last_login_ip: z.string().optional(),
+  last_login_cf_country: z.string().optional(),
+  last_fingerprint_hash: z.string().optional(),
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
   admin_permissions: z
@@ -156,4 +161,123 @@ export interface ManageUserQuotaPayload {
 // Dialog Types
 // ============================================================================
 
-export type UsersDialogType = 'create' | 'update' | 'delete'
+export type UsersDialogType =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'invite-lookup'
+
+export interface UserDeviceSnapshot {
+  id: number
+  user_id: number
+  username: string
+  role: number
+  action: string
+  aff_code: string
+  client_ip: string
+  ip_subnet: string
+  cf_ipcountry: string
+  cf_ray: string
+  is_cloudflare: boolean
+  x_forwarded_for: string
+  remote_addr: string
+  fingerprint_hash: string
+  hardware_hash: string
+  canvas_hash: string
+  webgl_vendor: string
+  webgl_renderer: string
+  audio_hash: string
+  platform: string
+  os_version: string
+  browser: string
+  timezone: string
+  screen_resolution: string
+  color_depth: number
+  device_pixel_ratio: string
+  languages: string
+  hardware_concurrency: number
+  device_memory: string
+  max_touch_points: number
+  is_webdriver: boolean
+  risk_flags: string
+  user_agent: string
+  device_summary: string
+  raw_details_json: string
+  created_at: number
+}
+
+export interface InviteRiskRecord {
+  id: number
+  aff_code: string
+  inviter_id: number
+  inviter_username: string
+  invitee_id: number
+  invitee_username: string
+  register_method: string
+  inviter_ip: string
+  inviter_subnet: string
+  inviter_cf_country: string
+  inviter_fingerprint_hash: string
+  inviter_hardware_hash: string
+  inviter_user_agent: string
+  inviter_device_summary: string
+  inviter_snapshot_json: string
+  invitee_ip: string
+  invitee_subnet: string
+  invitee_cf_country: string
+  invitee_fingerprint_hash: string
+  invitee_hardware_hash: string
+  invitee_user_agent: string
+  invitee_device_summary: string
+  invitee_snapshot_json: string
+  same_ip: boolean
+  same_subnet: boolean
+  same_fingerprint: boolean
+  same_hardware: boolean
+  suspicious_headless: boolean
+  risk_level: string
+  risk_reasons: string
+  created_at: number
+}
+
+export interface InviteLookupOwner {
+  id: number
+  username: string
+  display_name: string
+  email: string
+  role: number
+  status: number
+  aff_code: string
+  aff_count: number
+  aff_quota: number
+  aff_history_quota: number
+  created_at: number
+  last_login_at: number
+  register_ip: string
+  register_cf_country: string
+  last_login_ip: string
+  last_login_cf_country: string
+  last_fingerprint_hash: string
+}
+
+export interface LegacyInviteeItem {
+  id: number
+  username: string
+  display_name: string
+  status: number
+  created_at: number
+  register_ip: string
+  register_cf_country: string
+  last_login_ip: string
+  last_login_cf_country: string
+  last_fingerprint_hash: string
+}
+
+export interface InviteLookupData {
+  found: boolean
+  owner?: InviteLookupOwner
+  owner_latest_device?: UserDeviceSnapshot
+  risk_records?: InviteRiskRecord[]
+  risk_total?: number
+  legacy_invitees?: LegacyInviteeItem[]
+}

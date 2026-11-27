@@ -266,6 +266,14 @@ export const channelFormSchema = z
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
     upstream_privacy_sanitize: z.boolean().optional(),
+    forced_response_enabled: z.boolean().optional(),
+    forced_response_trigger_mode: z.enum(['always', 'on_status']).optional(),
+    forced_response_match_status_codes: z.string().optional(),
+    forced_response_status_code: z.number().int().min(100).max(599).optional(),
+    forced_response_content: z.string().optional(),
+    forced_response_raw_body: z.boolean().optional(),
+    forced_response_user_ids: z.string().optional(),
+    forced_response_token_ids: z.string().optional(),
     proxy: z
       .string()
       .optional()
@@ -432,6 +440,60 @@ export const channelFormSchema = z
         ERROR_MESSAGES.INVALID_HTTP1_WITH_SHARDS
       )
     }
+
+    const forcedTrigger =
+      data.forced_response_trigger_mode === 'on_status' ? 'on_status' : 'always'
+    const splitTokens = (raw: string | undefined): string[] =>
+      String(raw || '')
+        .split(/[\s,;|]+/)
+        .map((item) => item.trim())
+        .filter(Boolean)
+
+    if (
+      data.forced_response_enabled === true &&
+      forcedTrigger === 'on_status' &&
+      !data.forced_response_match_status_codes?.trim()
+    ) {
+      addRequiredIssue(
+        ctx,
+        'forced_response_match_status_codes',
+        'Please specify at least one HTTP status code or *'
+      )
+    }
+    for (const token of splitTokens(data.forced_response_match_status_codes)) {
+      if (token === '*' || token.toLowerCase() === 'any') continue
+      const parsed = Number(token)
+      if (!Number.isInteger(parsed) || parsed < 100 || parsed > 599) {
+        addRequiredIssue(
+          ctx,
+          'forced_response_match_status_codes',
+          'Status codes must be integers between 100 and 599, or *'
+        )
+        break
+      }
+    }
+    for (const token of splitTokens(data.forced_response_user_ids)) {
+      const parsed = Number(token)
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        addRequiredIssue(
+          ctx,
+          'forced_response_user_ids',
+          'User IDs must be positive integers separated by commas'
+        )
+        break
+      }
+    }
+    for (const token of splitTokens(data.forced_response_token_ids)) {
+      const parsed = Number(token)
+      if (!Number.isInteger(parsed) || parsed <= 0) {
+        addRequiredIssue(
+          ctx,
+          'forced_response_token_ids',
+          'Token IDs must be positive integers separated by commas'
+        )
+        break
+      }
+    }
   })
 
 export type ChannelFormValues = z.infer<typeof channelFormSchema>
@@ -474,6 +536,14 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   force_format: false,
   thinking_to_content: false,
   upstream_privacy_sanitize: false,
+  forced_response_enabled: false,
+  forced_response_trigger_mode: 'always',
+  forced_response_match_status_codes: '',
+  forced_response_status_code: 200,
+  forced_response_content: '',
+  forced_response_raw_body: false,
+  forced_response_user_ids: '',
+  forced_response_token_ids: '',
   proxy: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
@@ -526,6 +596,14 @@ export function transformChannelToFormDefaults(
     force_format: false,
     thinking_to_content: false,
     upstream_privacy_sanitize: false,
+    forced_response_enabled: false,
+    forced_response_trigger_mode: 'always' as 'always' | 'on_status',
+    forced_response_match_status_codes: '',
+    forced_response_status_code: 200,
+    forced_response_content: '',
+    forced_response_raw_body: false,
+    forced_response_user_ids: '',
+    forced_response_token_ids: '',
     proxy: '',
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
@@ -554,6 +632,34 @@ export function transformChannelToFormDefaults(
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
         upstream_privacy_sanitize: parsed.upstream_privacy_sanitize === true,
+        forced_response_enabled: parsed.forced_response?.enabled === true,
+        forced_response_trigger_mode:
+          parsed.forced_response?.trigger_mode === 'on_status'
+            ? 'on_status'
+            : 'always',
+        forced_response_match_status_codes:
+          typeof parsed.forced_response?.match_status_codes === 'string'
+            ? parsed.forced_response.match_status_codes
+            : '',
+        forced_response_status_code:
+          typeof parsed.forced_response?.status_code === 'number' &&
+          parsed.forced_response.status_code >= 100 &&
+          parsed.forced_response.status_code <= 599
+            ? parsed.forced_response.status_code
+            : 200,
+        forced_response_content:
+          typeof parsed.forced_response?.content === 'string'
+            ? parsed.forced_response.content
+            : '',
+        forced_response_raw_body: parsed.forced_response?.raw_body === true,
+        forced_response_user_ids:
+          typeof parsed.forced_response?.user_ids === 'string'
+            ? parsed.forced_response.user_ids
+            : '',
+        forced_response_token_ids:
+          typeof parsed.forced_response?.token_ids === 'string'
+            ? parsed.forced_response.token_ids
+            : '',
         proxy: parsed.proxy || '',
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
@@ -734,6 +840,40 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (formData.tls_insecure_skip_verify === true) {
     settingObj.tls_insecure_skip_verify = true
+  }
+
+  const forcedTrigger =
+    formData.forced_response_trigger_mode === 'on_status'
+      ? 'on_status'
+      : 'always'
+  const forcedStatusCode =
+    typeof formData.forced_response_status_code === 'number' &&
+    formData.forced_response_status_code >= 100 &&
+    formData.forced_response_status_code <= 599
+      ? formData.forced_response_status_code
+      : 200
+  const hasForcedResponseData =
+    formData.forced_response_enabled === true ||
+    forcedTrigger !== 'always' ||
+    Boolean(formData.forced_response_match_status_codes?.trim()) ||
+    forcedStatusCode !== 200 ||
+    Boolean(formData.forced_response_content) ||
+    formData.forced_response_raw_body === true ||
+    Boolean(formData.forced_response_user_ids?.trim()) ||
+    Boolean(formData.forced_response_token_ids?.trim())
+
+  if (hasForcedResponseData) {
+    settingObj.forced_response = {
+      enabled: formData.forced_response_enabled === true,
+      trigger_mode: forcedTrigger,
+      match_status_codes:
+        formData.forced_response_match_status_codes?.trim() || '',
+      status_code: forcedStatusCode,
+      content: formData.forced_response_content || '',
+      raw_body: formData.forced_response_raw_body === true,
+      user_ids: formData.forced_response_user_ids?.trim() || '',
+      token_ids: formData.forced_response_token_ids?.trim() || '',
+    }
   }
 
   return JSON.stringify(settingObj)
