@@ -835,7 +835,7 @@ func EnforceR2StorageBudget(ctx context.Context, client *R2S3Client, setting ope
 		for _, item := range batch {
 			selected = append(selected, item)
 			plannedFree += item.CompressedBytes
-			if plannedFree >= needToFree && len(selected) >= 10 {
+			if plannedFree >= needToFree {
 				break
 			}
 		}

@@ -125,6 +125,13 @@ func ShouldRetryCurrentMultiKey(c *gin.Context, channel *model.Channel, err *typ
 	if ShouldDisableMultiKey(err, channel.GetAutoBan()) {
 		return keyIdx, false
 	}
+	// If the key was already disabled during this attempt (e.g. plugin NeedsLogin),
+	// never pin-retry the disabled key; switch immediately to another enabled key.
+	if latest, chErr := model.GetChannelById(channel.Id, true); chErr == nil && latest != nil && latest.ChannelInfo.IsMultiKey {
+		if st, ok := latest.ChannelInfo.MultiKeyStatusList[keyIdx]; ok && st != common.ChannelStatusEnabled {
+			return keyIdx, false
+		}
+	}
 	threshold := operation_setting.GetMultiKeySetting().FailSwitchThreshold
 	if threshold <= 1 {
 		return keyIdx, false
